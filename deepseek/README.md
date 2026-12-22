@@ -28,3 +28,4 @@ python3 $S/build_index.py .                                             # 根目
 - [x] `dsh_plugin_guide.md`：给 dsh（DeepSeek Harness）写插件
 - [x] `dsh_lifecycle_and_effects.md`：dsh 插件的生命周期与副作用（Fiber、`ctx.effect`、卸载顺序，含实际运行的实验）
 - [x] `dsh_services_events_config_plugin.md`：dsh 的服务、事件、配置与插件实战（学习计划 03–07：调用方追踪、五种分发模式、volatile 与 patch 分层、HMR、教程 07 的问题、acme-ledger 示例插件）
+- [x] `dsh_design_study_plan.md`：五周读透 dsh（dsh 设计精髓学习计划：Cordis 骨架、agent loop、上下文与缓存、工具与沙箱、接口与测试，源码左右对照）

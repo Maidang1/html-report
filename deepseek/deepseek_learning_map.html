@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DeepSeek 学习地图：模型时间线、两条主线加系统底座、阅读顺序</title>
 <meta name="description" content="从 2023 年的 DeepSeek LLM 到 2026 年的 V4.1-Flash：每代模型解决了什么问题，架构线和训练线怎样一路继承下来，底下那层硬件协同设计为什么要单列，今天的 API 该怎么调，以及按什么顺序读 12 篇论文。">
-<script type="application/json" id="article-meta">{"title": "DeepSeek 学习地图：模型时间线、两条主线加系统底座、阅读顺序", "title_html": "DeepSeek 学习地图：模型时间线、两条主线加系统底座、阅读顺序", "kicker": "学习地图", "deck": "从 2023 年的 DeepSeek LLM 到 2026 年的 V4.1-Flash：每代模型解决了什么问题，架构线和训练线怎样一路继承下来，底下那层硬件协同设计为什么要单列，今天的 API 该怎么调，以及按什么顺序读 12 篇论文。", "meta": ["官方文档截至 2026-11-23", "时间线 + 论文 + API + 阅读顺序", "冲突与未核实处单独标出"], "sections": ["框架：两条主线，下面垫一层系统底座", "时间线：四个时代，规模从 7B 涨到 1.6T，上下文从 4K 涨到 1M", "架构线：每一步都继承了上一步的一个部件", "训练线：先把 RL 做便宜，再让推理变得可控", "系统底座：为什么要单列一层", "今天的 API：两个模型 ID，thinking 由参数控制", "阅读顺序：8 个阶段 12 篇，或 5 篇快速通道", "在本文件夹里继续：按阅读阶段写的计划文章"], "chars": 13492, "minutes": 22, "updated": "2026-11-23", "created": "2026-11-23 17:35"}</script>
+<script type="application/json" id="article-meta">{"title": "DeepSeek 学习地图：模型时间线、两条主线加系统底座、阅读顺序", "title_html": "DeepSeek 学习地图：模型时间线、两条主线加系统底座、阅读顺序", "kicker": "学习地图", "deck": "从 2023 年的 DeepSeek LLM 到 2026 年的 V4.1-Flash：每代模型解决了什么问题，架构线和训练线怎样一路继承下来，底下那层硬件协同设计为什么要单列，今天的 API 该怎么调，以及按什么顺序读 12 篇论文。", "meta": ["官方文档截至 2026-11-23", "时间线 + 论文 + API + 阅读顺序", "冲突与未核实处单独标出"], "sections": ["框架：两条主线，下面垫一层系统底座", "时间线：四个时代，规模从 7B 涨到 1.6T，上下文从 4K 涨到 1M", "架构线：每一步都继承了上一步的一个部件", "训练线：先把 RL 做便宜，再让推理变得可控", "系统底座：为什么要单列一层", "今天的 API：两个模型 ID，thinking 由参数控制", "阅读顺序：8 个阶段 12 篇，或 5 篇快速通道", "在本文件夹里继续：按阅读阶段写的计划文章"], "chars": 13508, "minutes": 22, "updated": "2026-11-23", "created": "2026-11-23 17:35"}</script>
 <script>(function(){var d=document.documentElement,c=null;try{var t=localStorage.getItem('tech-article-theme');if(t==='dark'||t==='light')d.setAttribute('data-theme',t);c=localStorage.getItem('tech-article-toc')}catch(e){}var n=matchMedia('(max-width: 1100px)').matches;d.setAttribute('data-toc',!n&&c!=='closed'?'open':'closed')})();</script>
 <style>
 :root {
@@ -720,7 +720,7 @@ print(resp.model)             # 记录实际模型版本，别名会随代际浮
     <tr><td>7、8</td><td>V4 / V4.1 技术报告</td><td>V4 与 V4.1：混合注意力、mHC、Engram 和编码器–解码器</td><td>读完报告后回到 MLA 和稀疏注意力两篇补充对照</td><td>未写</td></tr>
   </tbody>
 </table></div>
-<div class="row"><div class="row-text"><blockquote><p>API 那一行可以先复用根目录已有的两篇：《各家模型的 thinking 模式》讲 DeepSeek 的 thinking 参数和回传规则，《Agent 的前缀缓存怎么测》讲缓存测试方法，DeepSeek 的缓存同样按前缀命中。本文件夹里已有的《九天从 bigram 到 DeepSeek API》和三篇 dsh 文章是另一条线（从零入门和 DeepSeek Harness 插件开发），不在上表里。</p></blockquote>
+<div class="row"><div class="row-text"><blockquote><p>API 那一行可以先复用根目录已有的两篇：《各家模型的 thinking 模式》讲 DeepSeek 的 thinking 参数和回传规则，《Agent 的前缀缓存怎么测》讲缓存测试方法，DeepSeek 的缓存同样按前缀命中。本文件夹里已有的《九天从 bigram 到 DeepSeek API》和四篇 dsh 文章是另一条线（从零入门、DeepSeek Harness 插件开发和《五周读透 dsh》源码学习计划），不在上表里。</p></blockquote>
 <p>新增文章的 front matter 写 <code>index: index.html</code>，涉及模型列表、API 参数、价格的内容写明“截至某日”和官方出处。在仓库根目录生成文章并重建两个目录页：</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="在仓库根目录运行">在仓库根目录运行</span><span class="panel-lang">Shell</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-bash">S=.claude/skills/tech-article-html/scripts
 node $S/md_to_article.mjs deepseek/deepseek_xxx.md
 python3 $S/build_index.py deepseek --title 'DeepSeek 学习笔记' --back ../index.html

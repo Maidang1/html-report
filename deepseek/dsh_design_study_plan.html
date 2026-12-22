@@ -1,0 +1,1776 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>五周读透 dsh：顺着事件日志学 agent 设计</title>
+<meta name="description" content="dsh 的设计可以压成一句话：只追加的会话事件日志是唯一的真相源，loop、模型适配器、工具、压缩、UI、SDK 都是可替换的 Cordis 插件，它们要么往日志里写事实，要么从日志里推导视图。本文按“骨架 → 心脏 → 记忆 → 手脚 → 外壳”排成五周，每周配源码对照、带行号的阅读清单、动手练习和自测题，最后是两个…">
+<script type="application/json" id="article-meta">{"title": "五周读透 dsh：顺着事件日志学 agent 设计", "title_html": "五周读透 dsh：顺着事件日志学 agent 设计", "kicker": "学习计划", "deck": "dsh 的设计可以压成一句话：只追加的会话事件日志是唯一的真相源，loop、模型适配器、工具、压缩、UI、SDK 都是可替换的 Cordis 插件，它们要么往日志里写事实，要么从日志里推导视图。本文按“骨架 → 心脏 → 记忆 → 手脚 → 外壳”排成五周，每周配源码对照、带行号的阅读清单、动手练习和自测题，最后是两个结业项目和一张“文档与代码对不上”的清单。", "meta": ["deepseek-harness @ d743267388（0.2.1-alpha.2）", "五周计划 + 结业项目", "源码与说明左右对照"], "sections": ["八条设计精髓：每条都能在代码里指认", "第 1 周：启动器只做五件事，产品是一叠 YAML 补丁", "第 2 周：705 行的 ReAct 循环跑在事件日志上，而不是消息数组上", "第 3 周：上下文、缓存、压缩，全都只是日志变换", "第 4 周：工具管线与“默认进沙箱，例外才审批”", "第 5 周：前端只是组合，测试把 agent 当确定性程序", "结业项目：替换一个 seam，再追穿一份快照", "读的时候要留意：文档与代码对不上的地方", "结语：最值得抄的是日志纪律，不是插件系统"], "chars": 34634, "minutes": 65, "updated": "2026-11-24", "created": "2026-11-24 23:13"}</script>
+<script>(function(){var d=document.documentElement,c=null;try{var t=localStorage.getItem('tech-article-theme');if(t==='dark'||t==='light')d.setAttribute('data-theme',t);c=localStorage.getItem('tech-article-toc')}catch(e){}var n=matchMedia('(max-width: 1100px)').matches;d.setAttribute('data-toc',!n&&c!=='closed'?'open':'closed')})();</script>
+<style>
+:root {
+  --bg: #f5f4ed; --surface: #faf9f5; --sunken: #f0eee6;
+  --ink: #141413; --ink-2: #2c2c29; --muted: #504e49; --faint: #6b6a64; --tick: #85837b;
+  --line: #e8e6dc; --line-strong: #d8d5c8;
+  --accent: #1B365D; --accent-soft: #EEF2F7;
+  --code-bg: #181816; --code-head: #22221f; --code-ink: #ece8da; --code-line: #30302e;
+  --prompt-bg: #faf9f5; --prompt-ink: #141413; --diagram-bg: #f5f4ed;
+  --pr-h: #1B365D; --pr-b: #141413;
+  --hl: #E4ECF5; --hl-amber: #f0e0d8;
+  --shadow: 0 1px 2px rgb(20 20 19 / 0.04), 0 8px 24px rgb(20 20 19 / 0.05);
+  --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Noto Sans SC", "Noto Sans CJK SC", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #141413; --surface: #1e1d1b; --sunken: #282724;
+    --ink: #f2f0ea; --ink-2: #e2ded3; --muted: #a8a49a; --faint: #7a776e; --tick: #6e6c64;
+    --line: #2e2d2a; --line-strong: #403f3c;
+    --accent: #9bb8dc; --accent-soft: rgb(155 184 220 / 0.12);
+    --code-bg: #10100f; --code-head: #191917; --code-line: #2a2926;
+    --prompt-bg: #1a1917; --prompt-ink: #dedad0; --diagram-bg: #f5f4ed;
+    --pr-h: #9bb8dc; --pr-b: #f2f0ea;
+    --hl: rgb(155 184 220 / 0.15); --hl-amber: rgb(217 180 138 / 0.16);
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.32), 0 8px 24px rgb(0 0 0 / 0.26);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #141413; --surface: #1e1d1b; --sunken: #282724;
+  --ink: #f2f0ea; --ink-2: #e2ded3; --muted: #a8a49a; --faint: #7a776e; --tick: #6e6c64;
+  --line: #2e2d2a; --line-strong: #403f3c;
+  --accent: #9bb8dc; --accent-soft: rgb(155 184 220 / 0.12);
+  --code-bg: #10100f; --code-head: #191917; --code-line: #2a2926;
+  --prompt-bg: #1a1917; --prompt-ink: #dedad0; --diagram-bg: #f5f4ed;
+  --pr-h: #9bb8dc; --pr-b: #f2f0ea;
+  --hl: rgb(155 184 220 / 0.15); --hl-amber: rgb(217 180 138 / 0.16);
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.32), 0 8px 24px rgb(0 0 0 / 0.26);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 1rem/1.75 var(--sans); -webkit-font-smoothing: antialiased;
+  text-autospace: ideograph-alpha ideograph-numeric;
+}
+a { color: var(--accent); text-decoration: none; }
+@media (hover: hover) { a:hover { text-decoration: underline; text-underline-offset: 3px; } }
+strong { font-weight: 650; color: var(--ink); }
+:not(pre) > code {
+  padding: 0.08em 0.3em; border-radius: 4px;
+  background: color-mix(in srgb, var(--sunken) 70%, transparent); color: var(--ink);
+  font: 0.86em/1 var(--mono); letter-spacing: 0;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+
+.skip {
+  position: absolute; left: 16px; top: -48px; z-index: 90; padding: 8px 14px; border-radius: 8px;
+  background: var(--surface); color: var(--ink); box-shadow: var(--shadow); font-size: 0.875rem;
+}
+.skip:focus { top: 12px; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* progress + sidebar table of contents */
+.progress { position: fixed; inset: 0 0 auto 0; height: 2px; z-index: 60; background: var(--accent); transform-origin: 0 50%; transform: scaleX(0); }
+.toc-toggle {
+  position: fixed; left: 16px; top: 16px; z-index: 56;
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--surface);
+  color: var(--muted); font: 0.8125rem var(--sans); cursor: pointer;
+}
+@media (hover: hover) { .toc-toggle:hover { color: var(--ink); border-color: var(--line-strong); } }
+.toc-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.toc {
+  position: fixed; left: 0; top: 0; bottom: 0; z-index: 55; width: 272px;
+  padding: 60px 12px 32px 16px; overflow-y: auto; overscroll-behavior: contain;
+  border-right: 1px solid var(--line); background: var(--bg);
+}
+:root[data-toc="closed"] .toc { display: none; }
+.toc-head { margin: 0 0 6px 12px; font: 600 0.6875rem/1 var(--mono); letter-spacing: .14em; color: var(--faint); }
+.toc-title { margin: 0 0 18px 12px; padding-bottom: 16px; border-bottom: 1px solid var(--line); color: var(--ink); font-size: 0.875rem; font-weight: 600; line-height: 1.5; }
+.toc-list { margin: 0; padding: 0; list-style: none; }
+.toc-list a {
+  display: flex; gap: 10px; padding: 5px 10px; border-left: 2px solid var(--line); border-radius: 0;
+  color: var(--muted); font-size: 0.84375rem; line-height: 1.5; transition: color .15s ease, border-color .15s ease;
+}
+.toc-list a .num { flex: none; min-width: 1.6em; font-family: var(--mono); font-size: 0.6875rem; font-weight: 500; line-height: 20px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.toc-list a.lv2 { padding-top: 8px; padding-bottom: 8px; color: var(--ink-2); font-weight: 500; }
+.toc-list a.lv3 { padding: 3px 10px 3px 38px; font-size: 0.78125rem; }
+.toc-list a.lv3 .num { display: none; }
+/* subsections show only under the section being read */
+.toc-list li.sub:not(.in-sec) { display: none; }
+@media (hover: hover) { .toc-list a:hover { color: var(--ink); text-decoration: none; } }
+.toc-list a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.toc-list a.lv2.is-sec { color: var(--ink); font-weight: 600; }
+.toc-list a.is-sec .num { color: var(--accent); }
+.toc-list a.is-active { border-left-color: var(--accent); color: var(--ink); }
+.toc-list a.lv3.is-active { font-weight: 500; }
+
+/* page */
+.page { max-width: 1760px; margin: 0 auto; padding: 0 56px 120px 96px; }
+@media (min-width: 1101px) {
+  :root:not([data-toc="closed"]) .page { padding-left: 328px; }
+}
+/* with the sidebar open the content column is 232px narrower, so stack earlier */
+@media (min-width: 1101px) and (max-width: 1552px) {
+  :root:not([data-toc="closed"]) .row { display: block; }
+  :root:not([data-toc="closed"]) .row-text { max-width: 720px; }
+  :root:not([data-toc="closed"]) .row-media { position: static; margin-top: 18px; }
+}
+.masthead { padding: 56px 0 40px; border-bottom: 1px solid var(--line); }
+.masthead-top { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.back { font-size: 0.8125rem; color: var(--muted); }
+@media (hover: hover) { .back:hover { color: var(--accent); text-decoration: none; } }
+.masthead-left { display: flex; align-items: center; gap: 14px; }
+.kicker { margin: 0; font: 600 0.75rem/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+.theme-toggle {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--surface);
+  color: var(--muted); font: 0.8125rem var(--sans); cursor: pointer;
+}
+@media (hover: hover) { .theme-toggle:hover { color: var(--ink); border-color: var(--line-strong); } }
+h1 {
+  max-width: 1040px; margin: 18px 0 14px;
+  font-size: clamp(1.75rem, 3.2vw, 2.75rem); line-height: 1.18; font-weight: 700; letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+h1 code { padding: 0; background: none; font: inherit; font-family: var(--mono); font-size: 0.92em; color: var(--accent); }
+.deck { max-width: 820px; margin: 0; color: var(--ink-2); font-size: 1.125rem; line-height: 1.65; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+.meta span {
+  padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px;
+  color: var(--muted); font: 0.78125rem/1.6 var(--sans); font-variant-numeric: tabular-nums;
+}
+
+/* sections */
+.content { counter-reset: sec; }
+.sec { padding-top: 88px; }
+.sec + .sec { margin-top: 32px; border-top: 1px solid var(--line); }
+.sec > h2 {
+  counter-increment: sec; position: relative;
+  max-width: 1040px; margin: 0 0 36px;
+  font-size: clamp(1.5rem, 2.2vw, 2rem); line-height: 1.3; font-weight: 700; letter-spacing: -0.01em;
+  text-wrap: balance; scroll-margin-top: 28px;
+}
+.sec > h2::before {
+  content: counter(sec, decimal-leading-zero) var(--sec-of, ""); display: block; margin-bottom: 14px;
+  font: 600 0.8125rem/1 var(--mono); letter-spacing: .08em; color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+h2 code, h3 code { padding: 0; background: none; color: var(--accent); font-size: 0.86em; font-weight: 600; }
+h3 { margin: 0 0 12px; font-size: 1.1875rem; line-height: 1.45; font-weight: 650; scroll-margin-top: 28px; }
+.anchor { margin-left: 8px; color: var(--muted); font-weight: 400; opacity: 0; }
+@media (hover: hover) { h2:hover .anchor, h3:hover .anchor { opacity: 1; text-decoration: none; } }
+.anchor:focus-visible { opacity: 1; text-decoration: none; }
+
+.intro { padding-top: 40px; }
+.intro > p { max-width: 720px; margin: 0 0 20px; color: var(--ink-2); }
+.points { display: grid; max-width: 1040px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; margin: 8px 0 0; padding: 0; list-style: none; }
+.points li { padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink-2); font-size: 0.90625rem; line-height: 1.65; }
+.points li > code.fn-name { display: inline-block; margin-bottom: 8px; padding: 0; background: none; color: var(--accent); font-size: 0.8125rem; font-weight: 600; }
+.points li > span { display: block; }
+@media (min-width: 700px) {
+  .points { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .points:has(> li:nth-child(3):last-child, > li:nth-child(6):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* text | media rows */
+.row {
+  display: grid; grid-template-columns: minmax(340px, min(40%, 600px)) minmax(0, 1fr);
+  gap: 0 clamp(32px, 3.5vw, 56px); align-items: start; margin: 0 0 40px;
+}
+.row + .row:has(> .row-text > h3:first-child) { margin-top: 64px; }
+.row-text > :first-child { margin-top: 0; }
+.row-text > :last-child { margin-bottom: 0; }
+.row-text p, .row-text ul, .row-text ol { margin: 0 0 16px; color: var(--ink-2); }
+.row-text ul, .row-text ol { padding-left: 1.3em; }
+.row-text li { margin: 6px 0; }
+.row-text li::marker { color: var(--muted); }
+.row-text blockquote {
+  margin: 0 0 16px; padding: 12px 16px; border-left: 2px solid var(--accent);
+  border-radius: 0 8px 8px 0; background: var(--accent-soft); color: var(--ink-2); font-size: 0.9375rem;
+}
+.row-text blockquote p { margin: 0; }
+.row-media { position: sticky; top: 24px; display: grid; gap: 20px; min-width: 0; }
+.row-only-text { grid-template-columns: minmax(0, 720px); }
+.row-only-text > .row-media { display: none; }
+.row-wide { display: block; margin: 0 0 48px; }
+
+/* panels */
+.panel { margin: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); box-shadow: var(--shadow); position: relative; }
+.panel-head {
+  display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 6px 8px 6px 14px;
+  border-bottom: 1px solid var(--line); font: 0.75rem/1.4 var(--mono); color: var(--muted);
+}
+.panel-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.panel-lang { flex: none; color: var(--muted); }
+.panel-btn {
+  flex: none; height: 26px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px;
+  background: none; color: inherit; font: 0.75rem var(--sans); cursor: pointer;
+}
+@media (hover: hover) { .panel-btn:hover { border-color: var(--line); color: var(--ink); } }
+.panel-body { max-height: 560px; overflow: auto; }
+.panel-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.panel.is-collapsible:not(.expanded) .panel-body {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent 100%);
+}
+.panel.expanded .panel-body { max-height: none; }
+.panel pre { margin: 0; padding: 16px 18px; font: 0.78125rem/1.7 var(--mono); letter-spacing: 0; tab-size: 4; }
+.panel pre code { font: inherit; }
+.panel-expand {
+  display: block; width: 100%; height: 34px; border: 0; border-top: 1px solid var(--line);
+  background: var(--surface); color: var(--accent); font: 0.78125rem var(--sans); cursor: pointer;
+}
+.panel-expand[hidden] { display: none; }
+
+.panel-code { background: var(--code-bg); border-color: var(--code-line); }
+.panel-code .panel-head { background: var(--code-head); border-color: var(--code-line); color: #a8a49a; }
+.panel-code .panel-lang { color: #a8a49a; }
+@media (hover: hover) { .panel-code .panel-btn:hover { border-color: #403f3c; color: #ece8da; } }
+.panel-code .panel-body:focus-visible { outline-color: #9bb8dc; }
+.panel-code .panel-expand { background: var(--code-head); border-color: var(--code-line); color: #9bb8dc; }
+.panel-code pre { color: var(--code-ink); white-space: pre; }
+.panel-code .kw { color: #ff7b72; }
+.panel-code .fn { color: #d2a8ff; }
+.panel-code .str { color: #a5d6ff; }
+.panel-code :is(.cm, .cmt) { color: #a8a49a; }
+.panel-code .num { color: #79c0ff; }
+.panel-code :is(.ty, .typ) { color: #ffa657; }
+.panel-code :is(.hl-line, .hl-amber) { display: inline-block; min-width: 100%; margin: 0 -18px; padding: 0 18px; box-sizing: content-box; }
+.panel-code .hl-line { background: rgb(56 139 253 / 0.16); box-shadow: inset 2px 0 0 #58a6ff; }
+.panel-code .hl-amber { background: rgb(210 153 34 / 0.18); box-shadow: inset 2px 0 0 #d29922; }
+
+/* highlight.js tokens for plain code (hand-tokenised code keeps its own spans) */
+.panel-code .hljs-keyword, .panel-code .hljs-selector-tag, .panel-code .hljs-doctag { color: #ff7b72; }
+.panel-code .hljs-title, .panel-code .hljs-title.function_, .panel-code .hljs-section { color: #d2a8ff; }
+.panel-code .hljs-string, .panel-code .hljs-regexp, .panel-code .hljs-template-variable { color: #a5d6ff; }
+.panel-code .hljs-comment, .panel-code .hljs-quote, .panel-code .hljs-meta { color: #a8a49a; }
+.panel-code .hljs-number, .panel-code .hljs-literal, .panel-code .hljs-attr, .panel-code .hljs-variable, .panel-code .hljs-property, .panel-code .hljs-symbol { color: #79c0ff; }
+.panel-code .hljs-type, .panel-code .hljs-built_in, .panel-code .hljs-title.class_, .panel-code .hljs-params { color: #ffa657; }
+.panel-code .hljs-addition { color: #aff5b4; background: rgb(46 160 67 / 0.15); }
+.panel-code .hljs-deletion { color: #ffdcd7; background: rgb(248 81 73 / 0.15); }
+
+.panel-prompt { background: var(--prompt-bg); }
+.panel-prompt .panel-head { background: var(--sunken); }
+.panel-prompt pre { color: var(--prompt-ink); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.78125rem; line-height: 1.75; }
+.panel-prompt .pr-h { color: var(--pr-h); font-weight: 700; }
+.panel-prompt .pr-b { color: var(--pr-b); font-weight: 650; }
+.panel-prompt :is(.cm, .cmt) { color: var(--muted); }
+.panel-prompt .kw, .panel-prompt .fn, .panel-prompt .num, .panel-prompt :is(.ty, .typ) { color: inherit; }
+.panel-prompt .str { color: inherit; }
+.panel-prompt :is(.hl-line, .hl-amber) { display: inline; padding: 1px 0; border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.panel-prompt .hl-line { background: var(--hl); }
+.panel-prompt .hl-amber { background: var(--hl-amber); }
+
+.panel-diagram:not(.zoom-dialog) { border: 0; border-radius: 0; background: none; box-shadow: none; }
+.panel-diagram:not(.zoom-dialog) .panel-head { min-height: 0; padding: 0 0 10px; border: 0; background: none; color: var(--muted); }
+.panel-diagram .panel-body { max-height: none; padding: 16px; border-radius: 10px; cursor: zoom-in; }
+.panel-diagram:not(.zoom-dialog).dark .panel-body { background: #0c1220; }
+.panel-diagram.light .panel-body {
+  background:
+    linear-gradient(to right, var(--diagram-bg) 30%, transparent) left / 32px 100% no-repeat local,
+    linear-gradient(to left, var(--diagram-bg) 30%, transparent) right / 32px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / 0.14), transparent) left / 14px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / 0.14), transparent) right / 14px 100% no-repeat scroll,
+    var(--diagram-bg);
+}
+
+.zoom-dialog.panel-diagram.dark { background: #0c1220; border-color: #1e293b; }
+.zoom-dialog.panel-diagram.dark .panel-head { background: #0f172a; border-color: #1e293b; color: #94a3b8; }
+.panel-diagram svg { display: block; width: 100%; height: auto; min-width: 600px; letter-spacing: 0; }
+.panel-diagram.light svg { font-family: var(--sans); }
+.panel-diagram.wide svg { min-width: 920px; }
+.zoom-dialog { width: calc(100% - 48px); max-width: none; height: calc(100% - 48px); max-height: none; padding: 0; color: var(--ink); }
+.zoom-dialog[open] { display: flex; flex-direction: column; }
+.zoom-dialog::backdrop { background: rgb(0 0 0 / 0.55); }
+.zoom-dialog .panel-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; cursor: zoom-out; }
+.zoom-dialog :is(svg, img) { display: block; width: 100%; height: 100%; min-width: 0; max-width: none !important; object-fit: contain; }
+
+/* table */
+.row-wide .table-wrap {
+  overflow-x: auto; border-top: 1.5px solid var(--ink); border-bottom: 1.5px solid var(--ink);
+  /* edge shadows appear only while more columns sit past the scroll edge */
+  background:
+    linear-gradient(to right, var(--bg) 30%, transparent) left / 40px 100% no-repeat local,
+    linear-gradient(to left, var(--bg) 30%, transparent) right / 40px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--ink) 30%, transparent), transparent) left / 16px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--ink) 30%, transparent), transparent) right / 16px 100% no-repeat scroll,
+    var(--bg);
+}
+table { width: 100%; min-width: 880px; border-collapse: collapse; font-size: 0.875rem; line-height: 1.65; font-variant-numeric: tabular-nums; }
+th, td { padding: 12px 14px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; color: var(--ink-2); }
+th { position: sticky; top: 0; background: var(--bg); border-bottom-color: var(--ink-2); color: var(--ink); font-weight: 650; font-size: 0.8125rem; }
+tr:last-child td { border-bottom: 0; }
+td:first-child { position: sticky; left: 0; z-index: 1; background: var(--bg); color: var(--ink); white-space: nowrap; box-shadow: 1px 0 0 var(--line); }
+th:first-child { position: sticky; left: 0; z-index: 2; box-shadow: 1px 0 0 var(--line); }
+:is(td, th, .points li) code { padding: 0; background: none; color: var(--ink); font-weight: 500; }
+td code, th code { white-space: normal; }
+
+.foot { margin-top: 80px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.8125rem; }
+
+/* stack once the media column would drop below ~634px: a 600px-min diagram plus its padding */
+@media (max-width: 1320px) {
+  .row { display: block; }
+  .row-text { max-width: 720px; }
+  .row-media { position: static; margin-top: 18px; }
+}
+@media (max-width: 1100px) {
+  .toc { box-shadow: var(--shadow); }
+  .page { padding: 0 28px 96px 72px; }
+}
+@media (max-width: 640px) {
+  .toc { width: min(320px, 86vw); }
+  table { min-width: 680px; }
+  td:first-child, th:first-child { position: static; box-shadow: none; }
+  td:first-child { white-space: normal; }
+  .page { padding: 0 16px 72px; }
+  .masthead { padding-top: 60px; }
+  .deck { font-size: 1rem; }
+  .panel-diagram svg { min-width: 560px; }
+}
+@media print {
+  .toc, .toc-toggle, .progress, .theme-toggle, .panel-btn, .panel-expand { display: none !important; }
+  .page, :root:not([data-toc="closed"]) .page { padding: 0; }
+  .row { display: block; }
+  .row-media { position: static; }
+  .panel-body { max-height: none; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#content">跳到正文</a>
+<div class="progress" aria-hidden="true"></div>
+<button type="button" class="toc-toggle" aria-controls="toc" aria-expanded="true">收起目录</button>
+<nav class="toc" id="toc" aria-label="目录">
+  <p class="toc-head">目录</p>
+  <p class="toc-title" data-toc-title></p>
+  <ol class="toc-list"></ol>
+</nav>
+<div class="page">
+  <header class="masthead">
+    <div class="masthead-top">
+      <div class="masthead-left"><a class="back" href="index.html">← 全部文章</a><p class="kicker">学习计划</p></div>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换明暗主题">◐ 主题</button>
+    </div>
+    <h1>五周读透 dsh：顺着事件日志学 agent 设计</h1>
+    <p class="deck">dsh 的设计可以压成一句话：只追加的会话事件日志是唯一的真相源，loop、模型适配器、工具、压缩、UI、SDK 都是可替换的 Cordis 插件，它们要么往日志里写事实，要么从日志里推导视图。本文按“骨架 → 心脏 → 记忆 → 手脚 → 外壳”排成五周，每周配源码对照、带行号的阅读清单、动手练习和自测题，最后是两个结业项目和一张“文档与代码对不上”的清单。</p>
+    <div class="meta"><span>deepseek-harness @ d743267388（0.2.1-alpha.2）</span><span>五周计划 + 结业项目</span><span>源码与说明左右对照</span><span data-reading-time></span><span data-sections></span></div>
+  </header>
+  <main class="content" id="content">
+<section class="intro"><p>dsh（DeepSeek Harness）的源码量很大：几十个包、九层结构、上百份设计笔记。直接从目录树读下去很容易迷路。这份计划换一个读法：先记住它最核心的一条纪律，<strong>请求每一步都从只追加的会话日志重新推导，绝不从内存里的对话状态拼出来</strong>，然后每周带着这条纪律去读一个子系统，看它怎样兑现这条纪律、又为此付出了什么代价。</p>
+<p>每一节对应一周。左边讲这周要看懂什么，右边是对应的真实源码；节末是阅读清单、练习和自测题。所有路径相对仓库根目录，行号对应提交 <code>d743267388</code>，换了版本会漂移，打开文件后先 grep 函数名再定位。插件的具体写法已经有三篇配套文章，本文不重复：<a href="dsh_plugin_guide.html">给 dsh 写插件</a>、<a href="dsh_lifecycle_and_effects.html">dsh 插件的生命周期与副作用</a>、<a href="dsh_services_events_config_plugin.html">dsh 的服务、事件、配置与插件实战</a>。</p>
+<ul class="points"><li><strong>第 1 周 · 骨架</strong>：Cordis 与“组合即配置”，启动器为什么只有薄薄一层</li><li><strong>第 2 周 · 心脏</strong>：约 1,000 行的 ReAct 循环（<code>agent.ts</code> 705 行 + <code>tool-calls.ts</code> 290 行）和 LLM 接缝</li><li><strong>第 3 周 · 记忆</strong>：上下文、前缀缓存、压缩、持久化，全都只是日志变换</li><li><strong>第 4 周 · 手脚</strong>：工具管线，以及“默认进沙箱，例外才审批”</li><li><strong>第 5 周 · 外壳</strong>：SDK、ACP、Web 只是日志的投影，录制快照把 agent 当确定性程序测</li><li><strong>结业</strong>：写一个替换 seam 的插件，再把一份快照从 JSONL 追到代码</li></ul></section>
+<section class="sec"><h2>八条设计精髓：每条都能在代码里指认</h2>
+<div class="row row-only-text"><div class="row-text"><p>动手读代码之前先记住下面八条。读每个文件时都问自己一句：这里在兑现哪一条？</p></div><div class="row-media"></div></div>
+<div class="row-wide"><table>
+  <thead><tr><th>#</th><th>精髓</th><th>代码里的证据</th><th>主要在第几周学</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td><strong>日志即真相：模型可见 ⟺ 已写入日志。</strong> 请求从日志推导出来，冻结后才发出</td><td><code>AGENTS.md:134</code>；<code>docs/architecture.md:118-124</code>；<code>buildRequest</code> 冻结 <code>session.deriveMessages()</code>（<code>packages/core/agent-loop/src/agent.ts:616-704</code>）</td><td>2、3</td></tr>
+    <tr><td>2</td><td><strong>一切皆插件，没有特权核心，连 loop 都能替换</strong></td><td><code>docs/architecture.md:9-11</code>；<code>AgentFactory</code> 契约（<code>packages/core/agent/src/index.ts:165-206</code>）；<code>ctx.agents.setFactory(this)</code>（<code>packages/core/agent-loop/src/index.ts:388</code>）</td><td>1</td></tr>
+    <tr><td>3</td><td><strong>注册即 effect，组合即配置。</strong> 产品是一叠 YAML 补丁，激活顺序由服务依赖推导</td><td><code>AGENTS.md:130</code>；<code>packages/bundle/base/cordis.patch.yml:1-15</code>；空根配置（<code>apps/cli/src/profile-boot.ts:80-85</code>）</td><td>1</td></tr>
+    <tr><td>4</td><td><strong>loop 极小且不含策略：四个钩子加三个 inbox 动词</strong></td><td>inbox 动词（<code>agent.ts:154-173</code>）；钩子签名（<code>packages/core/agent/src/runtime-types.ts:320,337,353,381</code>）；没有 <code>maxSteps</code></td><td>2</td></tr>
+    <tr><td>5</td><td><strong>错误即数据，各项事实分开报告</strong></td><td>adapter 异常变成 <code>finish</code> chunk（<code>packages/llm/llm/src/index.ts:1160-1169</code>）；<code>ShellRunResult</code> 的 <code>timedOut</code>/<code>aborted</code>/<code>exitCode</code> 互相独立；runner 失败与沙箱拒绝分开分类（<code>docs/subsystems/sandbox.md:112-150</code>）</td><td>2、4</td></tr>
+    <tr><td>6</td><td><strong>前缀不可变，变化追加在尾部</strong>，整套设计照顾 DeepSeek 前缀缓存</td><td>324 个包 README 带必填的 “KV Cache effect” 小节；<code>runtime-context.ts:88-103</code>；node 0 受保护（<code>packages/core/session/src/surface.ts:493,539</code>）</td><td>3</td></tr>
+    <tr><td>7</td><td><strong>遇到未知一律关闭（fail closed），权限只给一次</strong></td><td><code>escalation.ts:171-208</code>；<code>never</code> 一律拒绝（<code>docs/subsystems/approval.md:27-45</code>）；<code>isConcurrencySafe</code> 只认精确的 <code>true</code>；无沙箱后端就失败</td><td>4</td></tr>
+    <tr><td>8</td><td><strong>规则写成门禁，理由写进笔记，流程写成 skill</strong></td><td>约 70 个 <code>verify-*</code> / <code>gen-* --check</code> 脚本；<code>.agents/notes/README.md:9-45</code>；<code>docs/postmortem/README.md:5-11</code></td><td>5</td></tr>
+  </tbody>
+</table></div>
+<div class="row"><div class="row-text"><h3>八条之间有因果：第 1 条是根</h3>
+<p>这八条不是并列的。请求每一步都从 <code>session.deriveMessages()</code> 重建，所以压缩、恢复、分叉、回放、子 agent 播种都只是日志变换，loop 本身不用知道这些功能存在，第 4 条“极小的 loop”由此成立。第 6 条是第 1 条撞上 DeepSeek 前缀缓存的结果：请求既然是日志的投影，只要日志前缀不被改写，provider 缓存就自然命中。</p>
+<p>第 2、3 条让每个功能都能单独装卸，第 5、7 条让装卸之后出错时还能说清楚到底哪里错，第 8 条让这些规则不靠人记住。读的时候还要分清“哪些是 Cordis 给的、哪些是 dsh 自己加的”：DI、<code>inject</code> 调度、五种事件派发模式、可逆 effect、Loader/Include 来自 Cordis；per-agent scope、capability seam 的三角色纪律、profile/bundle 分层补丁、typert 远程层，以及对 vendored Cordis 的加固（<code>vendor/README.md:38,43,47,50,57</code>）是 dsh 自己的增量。</p></div><div class="row-media"><figure class="panel panel-diagram light"><figcaption class="panel-head"><span class="panel-title">图 1：八条精髓的因果关系，日志纪律在最上面</span><button type="button" class="panel-btn" data-zoom>放大</button></figcaption><div class="panel-body"><svg viewBox="0 0 760 330" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, PingFang SC, Noto Sans SC, sans-serif" role="img" aria-label="八条设计精髓的因果关系">
+<defs><marker id="e1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#504e49"/></marker></defs>
+<rect x="250" y="14" width="260" height="62" rx="8" fill="#eaf1fe" stroke="#2f6feb" stroke-width="1.6"/>
+<text x="380" y="40" font-size="15" font-weight="700" fill="#141413" text-anchor="middle">① 日志即真相</text>
+<text x="380" y="62" font-size="12" fill="#504e49" text-anchor="middle">每次请求 = 日志的投影，冻结后发出</text>
+<path d="M300 76 L135 128" stroke="#504e49" stroke-width="1.3" fill="none" marker-end="url(#e1)"/>
+<path d="M380 76 L380 128" stroke="#504e49" stroke-width="1.3" fill="none" marker-end="url(#e1)"/>
+<path d="M460 76 L625 128" stroke="#504e49" stroke-width="1.3" fill="none" marker-end="url(#e1)"/>
+<rect x="20" y="130" width="230" height="62" rx="8" fill="#f5f4f0" stroke="#b9b5ab"/>
+<text x="135" y="156" font-size="14" font-weight="700" fill="#141413" text-anchor="middle">④ 极小的 loop</text>
+<text x="135" y="177" font-size="12" fill="#504e49" text-anchor="middle">压缩、恢复、分叉都在 loop 外</text>
+<rect x="265" y="130" width="230" height="62" rx="8" fill="#f5f4f0" stroke="#b9b5ab"/>
+<text x="380" y="156" font-size="14" font-weight="700" fill="#141413" text-anchor="middle">⑥ 前缀不可变</text>
+<text x="380" y="177" font-size="12" fill="#504e49" text-anchor="middle">DeepSeek 前缀缓存自然命中</text>
+<rect x="510" y="130" width="230" height="62" rx="8" fill="#f5f4f0" stroke="#b9b5ab"/>
+<text x="625" y="156" font-size="14" font-weight="700" fill="#141413" text-anchor="middle">回放与快照测试</text>
+<text x="625" y="177" font-size="12" fill="#504e49" text-anchor="middle">同一份日志可确定性重放</text>
+<line x1="20" y1="222" x2="740" y2="222" stroke="#d6d2c8" stroke-dasharray="4 4"/>
+<text x="380" y="242" font-size="12" fill="#504e49" text-anchor="middle">支撑层：让上面的结构可装卸、可诊断、可维持</text>
+<rect x="20" y="254" width="230" height="62" rx="8" fill="#ffffff" stroke="#b9b5ab"/>
+<text x="135" y="280" font-size="13" font-weight="700" fill="#141413" text-anchor="middle">② 一切皆插件 · ③ 组合即配置</text>
+<text x="135" y="301" font-size="12" fill="#504e49" text-anchor="middle">每个功能能单独装卸</text>
+<rect x="265" y="254" width="230" height="62" rx="8" fill="#ffffff" stroke="#b9b5ab"/>
+<text x="380" y="280" font-size="13" font-weight="700" fill="#141413" text-anchor="middle">⑤ 错误即数据 · ⑦ fail closed</text>
+<text x="380" y="301" font-size="12" fill="#504e49" text-anchor="middle">出错时说得清哪里错</text>
+<rect x="510" y="254" width="230" height="62" rx="8" fill="#ffffff" stroke="#b9b5ab"/>
+<text x="625" y="280" font-size="13" font-weight="700" fill="#141413" text-anchor="middle">⑧ 门禁 · 笔记 · skill</text>
+<text x="625" y="301" font-size="12" fill="#504e49" text-anchor="middle">规则由机器守住，不靠记忆</text>
+</svg></div></figure></div></div>
+<div class="row row-only-text"><div class="row-text"><h3>五周路线：每周一条主线、一份产出</h3></div><div class="row-media"></div></div>
+<div class="row-wide"><table>
+  <thead><tr><th>周</th><th>主线</th><th>读完要能回答的核心问题</th><th>本周产出</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>Cordis 骨架与“组合即配置”</td><td><code>dsh --profile headless "task"</code> 怎样从 argv 走到第一个 Agent？中间为什么没有手写的启动顺序？</td><td>一张 headless 启动的服务依赖 DAG，一份自己的 <code>--patch</code></td></tr>
+    <tr><td>2</td><td>Agent loop 与 LLM 接缝</td><td>一个 turn 写了哪些事件、按什么顺序？重试、取消、并行工具怎样保证日志始终能回放？</td><td>一张标了行号的 <code>turn → step → request</code> 调用图，一份逐行注释过的快照</td></tr>
+    <tr><td>3</td><td>上下文、缓存、压缩、会话</td><td>模型在第 N 步看到的东西，怎样只凭日志复现？什么变化会让缓存失效？</td><td>手工折叠一份快照的 surface，一份缓存命中实验记录</td></tr>
+    <tr><td>4</td><td>工具、沙箱、权限</td><td>一次 <code>bash</code> 调用从模型输出到 <code>tool/result</code> 经过哪些关卡？谁能拒绝，谁能放行？</td><td>两旋钮矩阵（3 种沙箱模式 × 2 种审批策略），一个 <code>tools/pre-execute</code> 拦截插件</td></tr>
+    <tr><td>5</td><td>接口、测试、工程实践</td><td>为什么 SDK 不需要自己的事件模型？为什么无 key 的录制快照能检验“组装好的产品”？</td><td>一个约 30 行的手写 JSON-RPC 客户端，一次快照 diff 实验</td></tr>
+  </tbody>
+</table></div>
+<div class="row row-only-text"><div class="row-text"><p>每周大约 5 个学习日：周一、周二读文档和主干代码，周三、周四做练习，周五做自测，把答不上来的题回填到阅读清单里。</p></div><div class="row-media"></div></div>
+</section>
+<section class="sec"><h2>第 1 周：启动器只做五件事，产品是一叠 YAML 补丁</h2>
+<div class="row row-only-text"><div class="row-text"><p>这一周要建立两张依赖图。第一张是编译期的 npm/peer 依赖图：谁 import 谁的类型或实现。第二张是运行期的服务图：由 <code>inject</code> 和 YAML 行决定谁在谁之后激活。读完要能讲清：启动器（<code>apps/cli</code>）只做五件事，分别是选 profile、叠补丁、提供宿主事实（<code>profileContext</code>、启动环境、<code>cmdlineArgs</code>/<code>appExit</code>/<code>appReady</code>）、托管信号与退出、审计启动失败。“headless 一次性任务”“Web 服务器”“SDK JSON-RPC 服务器”都不是启动器里的分支，而是 bundle 插入的普通插件行。</p></div><div class="row-media"></div></div>
+<div class="row"><div class="row-text"><h3>根配置永远是空列表：整个产品都是补丁层</h3>
+<p>启动器每次启动都把 profile 目录里的 <code>cordis.yml</code> 重写成一个空列表 <code>[]</code>。注释说得很直白：整个组合就是补丁层，先是 <code>package.json</code> 里 <code>dsh.profile.bundles</code> 列出的每个 bundle，再是 profile 的 <code>cordis.patch.yml</code>，最后是命令行 <code>--patch</code>。</p>
+<p>为什么要每次重写？<code>prepareProfile</code> 的注释给了原因：vendored Loader 在插件自我销毁时会把当前树写回文件，如果不重写，下次启动时每个 bundle 的 insert 都会被重复一遍。这个文件存在只是因为 Loader 需要一个真实的 include 根来锚定 <code>baseUrl</code>。</p>
+<p>这就是第 3 条精髓的起点：<strong>补丁是唯一的来源</strong>，所以 <code>--dump-config</code> 打印出来的组合是如实的，不会有“文件里一份、内存里另一份”的漂移。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · apps/cli/src/profile-boot.ts:80-85">仓库原文 · apps/cli/src/profile-boot.ts:80-85</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">/** The empty root entry list every profile tree patches over. */
+const PROFILE_ROOT_CONFIG = `# dsh profile root — an empty entry list. The tree is composed as patches:
+# each bundle in package.json's dsh.profile.bundles, then cordis.patch.yml, then any
+# --patch overlays. Edit cordis.patch.yml, not this file.
+[]
+`</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure>
+<figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · apps/cli/src/profile-boot.ts:152-173">仓库原文 · apps/cli/src/profile-boot.ts:152-173</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">/**
+ * Load a resolved profile for `name` and (re)write the empty root config. The
+ * root is always rewritten: the whole composition is patch layers, and the
+ * vendored Loader's tree write-back (a plugin self-disposing persists the
+ * current tree) can bake composed rows into this file — which would duplicate
+ * every bundle insert on the next boot. The file exists on disk only because
+ * the Loader needs a real include root to anchor `baseUrl` at the profile
+ * directory (the config dump anchors on the same file, so both compose over
+ * the identical base).
+ * @param name - the profile name.
+ * @param userLayer - `false` skips parsing `cordis.patch.yml` (the default dump).
+ * @param fromDefaultProfile - shipped template used once to initialize a missing profile.
+ * @returns the loaded profile.
+ * @throws when explicit initialization names an unknown template or an existing profile.
+ */
+export function prepareProfile(name: string, userLayer = true, fromDefaultProfile?: string): Profile {
+  if (fromDefaultProfile !== undefined) initializeProfileFromDefault(name, fromDefaultProfile)
+  const profile = loadProfile(NAME, name, INSTALL_ANCHOR, undefined, { userLayer })
+  reportSkippedBundles(NAME, profile)
+  writeFileSync(join(profile.dir, PROFILE_ROOT_FILENAME), PROFILE_ROOT_CONFIG)
+  return profile
+}</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row"><div class="row-text"><h3>base bundle：一次 insert，行的顺序不带加载语义</h3>
+<p><code>dsh-base</code> 是所有 profile 共用的核心，它对空根做<strong>一次</strong> insert。后面的 bundle 补丁和用户的 <code>cordis.patch.yml</code> 按行 id 寻址，同一行以最后一次写入为准。</p>
+<p>文件头的两段注释是本周最值得抄下来的设计说明。第一段：补丁替换目标行的<strong>整个</strong> <code>config</code>，不做深合并，所以按模式取值不同的行不放在 base 里，而由各模式 bundle 完整重述。第二段：“Row order carries no load semantics”，激活顺序由服务可用性驱动，分组只是为了好读。</p>
+<p>注意 <code>disabled: !!js "!ctx.get('profileContext')"</code>：条目的 <code>disabled</code> 也能写表达式。这是 vendor 本地修改 #18 加进来的，和 postmortem 0002 当时的说法不一样，最后一节会讲。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/bundle/base/cordis.patch.yml:1-32">仓库原文 · packages/bundle/base/cordis.patch.yml:1-32</span><span class="panel-lang">YAML</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-yaml"># The dsh-base bundle patch: the shared core of each base-backed profile, applied as
+# ONE insert over the empty profile root. Later bundle patches and the user's
+# profile cordis.patch.yml address these rows by id, with the last write
+# winning per row.
+#
+# A patch replaces the targeted row's whole `config` rather than merging into
+# it, so a row whose value differs by mode does NOT live here: it belongs to
+# each mode bundle, keeping any single row down to one bundle layer plus the
+# user's. Mode-specific rows appear below only with shared plugin identity and
+# neutral defaults; each mode bundle restates its complete configuration.
+#
+# Row order carries no load semantics (activation is service-availability
+# driven); the grouping is for readers.
+
+- insert:
+    - id: tool-plugin-manager
+      name: '@deepseek-ai/dsh-plugin-manager/tools'
+      disabled: true
+
+    - id: plugin-manager
+      name: '@deepseek-ai/dsh-plugin-manager'
+      disabled: !!js "!ctx.get('profileContext')"
+
+    - id: timer
+      name: '@deepseek-ai/cordis-plugin-timer'
+
+    # Profile configuration reloads by default; module roots are opt-in.
+    - id: hmr
+      name: '@deepseek-ai/dsh-hmr'
+      disabled: !!js "!ctx.get('profileContext')"
+      config:
+        root: []</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row"><div class="row-text"><h3>连 agent 循环都是插件：<code>setFactory</code> 接管创建</h3>
+<p><code>AgentRegistry</code>（<code>packages/core/agent</code>）只是契约：<code>create</code> / <code>resume</code> 都委托给一个 <code>AgentFactory</code>。没有注册工厂时，调用会以 <code>NO_FACTORY_MESSAGE</code> 失败，而不是悄悄挂起。</p>
+<p>默认的工厂是 <code>AgentLoop</code> 插件，它在 <code>apply</code> 里用一个 effect 调 <code>ctx.agents.setFactory(this)</code>。effect 是可逆的：插件卸载时工厂注册随之撤销。这就是“连 loop 都能替换”的具体含义：换一个实现了 <code>AgentFactory</code> 的插件，UI、hook、工具插件都不用改，因为它们依赖的是 <code>dsh-agent</code> 契约，而不是 <code>dsh-agent-loop</code>。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/core/agent/src/index.ts:205-208">仓库原文 · packages/core/agent/src/index.ts:205-208</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">/** Thrown when create/resume is called before an agent factory is registered. */
+const NO_FACTORY_MESSAGE = 'no agent factory registered (load an agent-loop plugin)'
+const NO_INITIATOR_MESSAGE = 'no initiating agent is active'
+const DISPOSED_INITIATOR_MESSAGE = 'agent initiator scope is disposed'</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure>
+<figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/core/agent-loop/src/index.ts:383-390">仓库原文 · packages/core/agent-loop/src/index.ts:383-390</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">      yield () =&gt; ownership.dispose().finally(() =&gt; {
+        unregisterInbox()
+        unregisterTurnBoundary()
+      })
+    }, 'agentLoop.transactions()')
+    ctx.effect(() =&gt; ctx.agents.setFactory(this), 'agentLoop.setFactory()')
+    ctx.systemPrompt.variable('provider', context =&gt; context.agent?.options.provider)
+    ctx.systemPrompt.variable('model', context =&gt; context.agent?.options.model)</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row row-only-text"><div class="row-text"><h3>阅读清单</h3></div><div class="row-media"></div></div>
+<div class="row-wide"><table>
+  <thead><tr><th>顺序</th><th>文件与行号</th><th>读什么</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td><code>README.zh.md:7</code>，<code>AGENTS.md:3,13,126-145</code></td><td>“一切皆插件”的自我定位和核心约定。把 <code>:130-145</code> 抄成自己的原则清单</td></tr>
+    <tr><td>2</td><td><code>docs/architecture.md</code>（165 行，全读）</td><td>Cordis 的定位、profile/bundle、事件三域（<code>:67-77</code>）、turn 流程（<code>:79-106</code>）、“Where new behavior goes” 表（<code>:138-163</code>）</td></tr>
+    <tr><td>3</td><td><code>docs/cordis-primer.md</code>（45 行），再读 <code>docs/cordis-api/registry.md</code> 和 <code>fiber.md</code></td><td>五个核心观念，派发模式表（<code>:15-27</code>），waterfall 必须调 <code>next()</code>（<code>:29-35</code>），<code>!!js</code> 的求值时机（<code>:37-39</code>）</td></tr>
+    <tr><td>4</td><td><code>docs/glossary.md</code> 的 <code>## capability-seam</code> 和 <code>## agent-scope</code></td><td>seam 三角色；“可见性与生命周期由同一个事实驱动”的 per-agent scope</td></tr>
+    <tr><td>5</td><td><code>apps/cli/src/bin.ts:26-78</code>，<code>apps/cli/src/args.ts:1-15</code></td><td>四种模式的穷尽分派；启动器只解析自己的参数，其余原样交给插件树</td></tr>
+    <tr><td>6</td><td><code>apps/cli/src/profile-boot.ts:80-85,152-173,184-209,245-326</code></td><td>空根、补丁层顺序、home 层优先于 profile 层、先装代理、<code>SIGTERM→0</code>/<code>SIGINT→130</code>、<code>installFailLoud</code>、<code>appReady.commit()</code></td></tr>
+    <tr><td>7</td><td><code>packages/boot/app-boot/src/index.ts:540-587,944-1041</code></td><td><code>mountRootInclude</code>（固定 include id，先做兼容性预检）；<code>boot()</code> 区分两个失败阶段，最后调 <code>auditStartupEntries</code></td></tr>
+    <tr><td>8</td><td><code>packages/boot/app-boot/src/profile.ts:179-195</code>，<code>packages/bundle/base/cordis.patch.yml</code> 全文扫一遍行 id</td><td><code>PROFILE_TEMPLATES</code>；base 是“对空根的一次 insert”</td></tr>
+    <tr><td>9</td><td><code>packages/bundle/headless/cordis.patch.yml:19-33</code>，<code>headless/src/startup.ts:78-121</code>，<code>headless/src/index.ts:311-420</code></td><td>最小的“应用插件”：参数 → <code>headlessStartup</code> → <code>agents.create</code> → <code>followup</code> → <code>whenIdle</code> → <code>io.exit</code></td></tr>
+    <tr><td>10</td><td><code>packages/core/agent/src/index.ts:165-283</code>，<code>packages/core/agent-loop/src/index.ts:341-391,603-612</code>，<code>agent.ts:122-138</code></td><td>契约与实现分离；<code>AgentLoop</code> 为每个 Agent 建 scope</td></tr>
+    <tr><td>11</td><td><code>docs/subsystems/scope.md:5-40</code>，<code>packages/core/scope/src/index.ts</code></td><td><code>createScope/scopeOf/scopeTarget/bindScopeParent</code>。scope 是库，不是服务</td></tr>
+    <tr><td>12</td><td><code>tsconfig.json</code>，<code>tsconfig.host.json:1-4</code>，<code>tsconfig.client.json:1-6</code>，<code>docs/development.md:57-86</code>，<code>docs/subsystems/web-client.md:9-34</code></td><td>Host 和 Client 两个 Cordis 世界在同一个 key 上合并出不同的服务，所以 TS 必须拆成两个 program</td></tr>
+    <tr><td>13</td><td><code>vendor/README.md:3,29-60</code></td><td>为什么把 Cordis 源码 vendor 进来；本地修改 #6、#11、#15、#18、#22</td></tr>
+  </tbody>
+</table></div>
+<div class="row row-only-text"><div class="row-text"><h3>动手练习</h3></div><div class="row-media"></div></div>
+<div class="row-wide"><table>
+  <thead><tr><th>练习</th><th>做法</th><th>观察什么</th></tr></thead>
+  <tbody>
+    <tr><td>1. 把组合打印出来</td><td><code>pnpm install</code> 后运行 <code>pnpm dsh --profile headless --dump-config</code>（<code>docs/architecture.md:31-37</code>）</td><td>把每一行对上分层：能力缝、主干、远程层、GUI、启动层、组合层</td></tr>
+    <tr><td>2. 写一份自己的补丁</td><td>建 <code>my.patch.yml</code>，写 <code>- id: tool-web</code> 加 <code>disabled: true</code>（该行在 <code>packages/bundle/base/cordis.patch.yml:474</code>），用 <code>--patch my.patch.yml --dump-config</code> 对比前后</td><td>注释里标出的行来源；有 key 时用 headless 跑一次，看工具集有没有变</td></tr>
+    <tr><td>3. 画启动 DAG</td><td>从 <code>headless-runner</code> 的 <code>inject = ['agentDefaultModel','agents','sessions']</code>（<code>headless/src/index.ts:37-40</code>）和 <code>AgentLoop</code> 的 <code>static inject</code> 往回推</td><td><code>cmdlineArgs → headlessStartup → runner</code>；<code>llm/sessions/tools/systemPrompt/sessionProjections → agentLoop → setFactory</code></td></tr>
+    <tr><td>4. 思想实验</td><td>假设 base 里删掉 <code>agent-loop</code> 行</td><td>应该报 <code>NO_FACTORY_MESSAGE</code>，而不是悄悄挂起</td></tr>
+    <tr><td>5. 给 Host/Client 分类</td><td>在 <code>packages/bundle/web-app/cordis.patch.yml</code> 里标出所有 <code>dsh-client-*</code> 行和 <code>dsh-api-*</code> 行（如 <code>:88-89</code>、<code>:121-122</code>，说明见 <code>:40-43</code>）</td><td>哪些行在 Node 里跑，哪些行被扫进 <code>window.__DSH_BOOT__</code> 交给浏览器</td></tr>
+  </tbody>
+</table></div>
+<div class="row row-only-text"><div class="row-text"><h3>自测题</h3></div><div class="row-media"></div></div>
+<div class="row-wide"><table>
+  <thead><tr><th>问题</th><th>答案线索</th></tr></thead>
+  <tbody>
+    <tr><td>为什么 <code>prepareProfile</code> 每次启动都把根配置重写成 <code>[]</code>？换成“读一份完整的 cordis.yml”会损失什么？</td><td><code>profile-boot.ts:80-85,152-173</code>：补丁是唯一来源，<code>--dump-config</code> 才如实</td></tr>
+    <tr><td>base 写明“行的顺序不带加载语义”。headless runner 怎样保证创建 Agent 时整个应用已经就绪？</td><td><code>headless/src/index.ts:311-404</code> 先 <code>await loader.await()</code>。服务就绪不等于应用就绪</td></tr>
+    <tr><td>UI、hook、工具插件为什么依赖 <code>dsh-agent</code>，而不是 <code>dsh-agent-loop</code>？</td><td><code>packages/README.md:98</code>；<code>packages/core/README.md:25-36</code></td></tr>
+    <tr><td>可选服务为什么要用 <code>ctx.get('x')</code> 读，不能用 <code>ctx.x</code>？</td><td><code>packages/AGENTS.md:6</code>；<code>docs/postmortem/0001-acp-default-export-drops-inject.md:56-87</code></td></tr>
+    <tr><td>为什么绝不能把 <code>tsconfig</code> 拍平成一个 program？</td><td><code>tsconfig.client.json:1-6</code>：两边在 <code>sessions</code>、<code>loader</code> 等 key 上合并 Context，背后是不同的服务</td></tr>
+    <tr><td>为什么把 Cordis vendor 成源码副本，而不用 npm 依赖？</td><td><code>vendor/README.md:3</code>：“fully owns its framework layer (auditable, patchable, pinned)”</td></tr>
+  </tbody>
+</table></div>
+</section>
+<section class="sec"><h2>第 2 周：705 行的 ReAct 循环跑在事件日志上，而不是消息数组上</h2>
+<div class="row"><div class="row-text"><p>这一周一口气读完 <code>ReactLoopAgent</code>（<code>packages/core/agent-loop/src/agent.ts</code>），掌握它的两层结构：<code>turn()</code> 循环执行 step，<code>step()</code> 循环执行模型尝试。重试只在 <code>step()</code> 内部发生，pre-step 和用户消息准入每个 step 只做一次。“模型该看到什么”（只决定一次）和“拿到一次成功的响应”（可以重复）被刻意拆开，所以溢出时的压缩可以做成一个 <code>agent/request-error</code> 监听器：改写 surface，然后请求重试。</p>
+<p>LLM 层的契约同样要读懂：一个封闭的 <code>StreamChunk</code> 联合类型，加上一个 <code>LlmFailure</code>。loop、UI、计量器、重试插件都看不到 provider 的原始文本。</p></div><div class="row-media"><figure class="panel panel-diagram light"><figcaption class="panel-head"><span class="panel-title">图 2：turn、step、模型尝试三层循环，重试只发生在最内层</span><button type="button" class="panel-btn" data-zoom>放大</button></figcaption><div class="panel-body"><svg viewBox="0 0 760 380" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, PingFang SC, Noto Sans SC, sans-serif" role="img" aria-label="turn step attempt 三层循环">
+<defs><marker id="e2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#504e49"/></marker></defs>
+<rect x="10" y="10" width="740" height="360" rx="10" fill="#fbfaf7" stroke="#b9b5ab"/>
+<text x="26" y="34" font-size="14" font-weight="700" fill="#141413">turn()　agent.ts:298-398</text>
+<text x="734" y="34" font-size="12" fill="#504e49" text-anchor="end">写 turn/start … turn/end</text>
+<rect x="30" y="50" width="700" height="268" rx="8" fill="#f5f4f0" stroke="#b9b5ab"/>
+<text x="46" y="72" font-size="13" font-weight="700" fill="#141413">每个 step（while 循环）：step/start … step/end</text>
+<rect x="46" y="96" width="170" height="70" rx="6" fill="#ffffff" stroke="#b9b5ab"/>
+<text x="131" y="122" font-size="13" font-weight="700" fill="#141413" text-anchor="middle">preStep()</text>
+<text x="131" y="142" font-size="12" fill="#504e49" text-anchor="middle">agent/pre-step</text>
+<text x="131" y="158" font-size="12" fill="#504e49" text-anchor="middle">准入 inbox，每 step 一次</text>
+<path d="M216 131 L246 131" stroke="#504e49" stroke-width="1.3" fill="none" marker-end="url(#e2)"/>
+<rect x="248" y="86" width="466" height="160" rx="8" fill="#eaf1fe" stroke="#2f6feb" stroke-width="1.4"/>
+<text x="262" y="106" font-size="13" font-weight="700" fill="#141413">step()：每次模型尝试（while 循环）</text>
+<rect x="262" y="118" width="134" height="52" rx="6" fill="#ffffff" stroke="#b9b5ab"/>
+<text x="329" y="140" font-size="12" font-weight="700" fill="#141413" text-anchor="middle">prepareRequest</text>
+<text x="329" y="158" font-size="12" fill="#504e49" text-anchor="middle">agent/request</text>
+<path d="M396 144 L414 144" stroke="#504e49" stroke-width="1.3" fill="none" marker-end="url(#e2)"/>
+<rect x="416" y="118" width="134" height="52" rx="6" fill="#ffffff" stroke="#b9b5ab"/>
+<text x="483" y="140" font-size="12" font-weight="700" fill="#141413" text-anchor="middle">提交 system / user</text>
+<text x="483" y="158" font-size="12" fill="#504e49" text-anchor="middle">用户消息仅首次尝试</text>
+<path d="M550 144 L568 144" stroke="#504e49" stroke-width="1.3" fill="none" marker-end="url(#e2)"/>
+<rect x="570" y="118" width="130" height="52" rx="6" fill="#ffffff" stroke="#b9b5ab"/>
+<text x="635" y="140" font-size="12" font-weight="700" fill="#141413" text-anchor="middle">buildRequest</text>
+<text x="635" y="158" font-size="12" fill="#504e49" text-anchor="middle">流式调用模型</text>
+<path d="M635 170 L635 192" stroke="#504e49" stroke-width="1.3" fill="none" marker-end="url(#e2)"/>
+<rect x="416" y="194" width="284" height="40" rx="6" fill="#ffffff" stroke="#b9b5ab"/>
+<text x="558" y="219" font-size="12" fill="#141413" text-anchor="middle">失败 → agent/request-error，retry 则重来</text>
+<path d="M416 214 L329 214 L329 172" stroke="#504e49" stroke-width="1.3" fill="none" marker-end="url(#e2)"/>
+<rect x="248" y="258" width="466" height="44" rx="6" fill="#ffffff" stroke="#b9b5ab"/>
+<text x="481" y="285" font-size="12" fill="#141413" text-anchor="middle">成功 → assistant/message → executeToolCalls（tool/call、tool/result）</text>
+<text x="380" y="342" font-size="12" fill="#504e49" text-anchor="middle">agent/turn-stopping：模型不欠回复、inbox 也没有新的 steer，turn 才结束</text>
+</svg></div></figure></div></div>
+<div class="row"><div class="row-text"><h3>三个 inbox 动词：所有自主性功能都从这里进来</h3>
+<p>loop 对外只暴露三个动词，区别只在“插到哪”和“要不要唤醒”：<code>followup</code> 进下一个 turn 并唤醒；<code>steer</code> 进下一个 step 并唤醒；<code>inject</code> 进下一个 step 但不唤醒。<code>cancel</code> 清空 inbox（除非 <code>keepInbox</code>）并中止当前活动。</p>
+<p>goal、子 agent 结果、Stop hook 都借用这些入口：goal 等于在空闲时 <code>followup</code>；子 agent 结果等于往父 agent 的 inbox 投一条消息；Stop hook 挂在 <code>agent/turn-stopping</code> 上，反对结束时调 <code>agent.steer(...)</code>。</p>
+<p>注意 <code>send</code> 里的一个细节：如果当前活动已经被中止，唤醒型输入不能加入它，而是被改投到 <code>next-turn</code>。这个判断在插入<strong>之前</strong>就先算好，防止 splice 的观察者重入 cancel 时把它重新分类。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/core/agent-loop/src/agent.ts:154-181">仓库原文 · packages/core/agent-loop/src/agent.ts:154-181</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">  send(message: UserMessage, target: InboxTarget, wakeup: boolean): void {
+    // Waking input cannot join an aborted activity, so it starts the next turn.
+    // Captured before the insertion so a reentrant cancel from a splice observer cannot reclassify it.
+    const wakingAfterAbort = wakeup &amp;&amp; this.phase.kind !== 'idle' &amp;&amp; this.phase.abort.signal.aborted
+    const resolvedTarget = wakingAfterAbort ? 'next-turn' : target
+    this.inbox.splice(resolvedTarget, Infinity, 0, [message])
+    if (wakeup) this.wakeDriver(wakingAfterAbort)
+  }
+
+  followup(input: UserMessage): void {
+    this.send(input, 'next-turn', true)
+  }
+
+  steer(input: UserMessage): void {
+    this.send(input, 'next-step', true)
+  }
+
+  inject(input: UserMessage): void {
+    this.send(input, 'next-step', false)
+  }
+
+  cancel(cause: AgentCancelCause, options: CancelOptions = {}): void {
+    if (!options.keepInbox) {
+      this.inbox.clear()
+      if (this.phase.kind !== 'idle') this.phase.wakeRequested = false
+    }
+    if (this.phase.kind !== 'idle') this.phase.abort.abort(cause)
+  }</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row"><div class="row-text"><h3><code>turn()</code>：每个出口都写 <code>turn/end</code>，max-tokens 是“粘性”的</h3>
+<p>读 <code>turn()</code> 抓三处。第一，<code>finally</code> 里无条件 <code>append('turn/end', { reason })</code>，代码注释说每个出口都给 <code>turnEnds</code> 赋了值，所以每个 <code>turn/start</code> 一定有对应的 <code>turn/end</code>，结业项目 B 要你在快照里验证这一点。</p>
+<p>第二，<code>max-tokens</code> 是粘性的：某个 step 撞到输出上限后，后面正常完成的 step 不能把整个 turn 的结局“降级”成 completed。</p>
+<p>第三，step 抛错时，<code>ToolCallRecovery</code> 把已经观察到但还没写结果的工具调用补写成 <code>tool/result</code>，保证日志里不会留下没配对的调用；补写本身也失败时，用 <code>AggregateError</code> 把两个错误一起抛出。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/core/agent-loop/src/agent.ts:298-398">仓库原文 · packages/core/agent-loop/src/agent.ts:298-398</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">  private async turn(): Promise&lt;boolean&gt; {
+    if (this.phase.kind !== 'running') {
+      this.throwError(new Error(`agent "${this.id}": turn without driver reservation`))
+    }
+    const phase = this.phase
+    const { signal } = phase.abort
+    signal.throwIfAborted()
+    const turn = phase.turn + 1
+    try {
+      this.session.append('turn/start', { turn })
+    } catch (error: unknown) {
+      this.throwError(error)
+    }
+    phase.turn = turn
+    let turnEnds: TurnEndReason | null = null
+    let target: InboxTarget = 'next-turn'
+    try {
+      while (true) {
+        signal.throwIfAborted()
+        const step = phase.step + 1
+        const decision = await this.preStep(target, { turn, step })
+        if (decision.kind === 'reject') {
+          turnEnds = { kind: 'blocked' }
+          return false
+        }
+        if (turnEnds &amp;&amp; decision.messages.length === 0) break
+        // A removed waking message or an enter decision rewritten to empty
+        // still owns the initial turn boundary, but it spends no model call.
+        if (phase.step === 0 &amp;&amp; decision.messages.length === 0) {
+          turnEnds = { kind: 'completed' }
+          return false
+        }
+        signal.throwIfAborted()
+        this.session.append('step/start', { turn, step })
+        phase.step = step
+        const toolRecovery = new ToolCallRecovery()
+        const stopRecovery = this.ctx.on('session/event', (session, event) =&gt; {
+          if (session === this.session) toolRecovery.observe(event)
+        })
+        try {
+          // max-tokens is sticky: once any step hits the ceiling, later steps
+          // that complete normally must not downgrade the turn outcome.
+          const stepEnd = await this.step(decision)
+          // max-tokens stays sticky: a later completed step must not
+          // downgrade the turn outcome.
+          if (turnEnds === null || turnEnds.kind !== 'max-tokens') turnEnds = stepEnd
+        } catch (error: unknown) {
+          try {
+            for (const event of toolRecovery.results()) {
+              this.session.append('tool/result', event.data, {
+                surfaceOp: 'append',
+                ...event.sourceEventSeqs === undefined ? {} : { sourceEventSeqs: event.sourceEventSeqs },
+              })
+            }
+          } catch (recoveryError: unknown) {
+            throw new AggregateError([error, recoveryError], 'Step failed and its pending tool results could not be recorded', { cause: error })
+          }
+          throw error
+        } finally {
+          stopRecovery()
+          this.session.append('step/end', { turn, step })
+        }
+        signal.throwIfAborted()
+        if (turnEnds &amp;&amp; this.inbox.nextStep.length === 0) {
+          await this.dispatch.serial('agent/turn-stopping', { turn, signal })
+          signal.throwIfAborted()
+        }
+        if (turnEnds &amp;&amp; this.inbox.nextStep.length === 0) break
+        target = 'next-step'
+      }
+    } catch (error: unknown) {
+      // A cause is present exactly while the signal is aborted.
+      const cause = abortedCancelCause(signal)
+      if (cause !== undefined) {
+        turnEnds = { kind: 'aborted', reason: cause }
+        throw error
+      }
+      // Every failure is structured: an `LlmError` keeps its facts, anything
+      // else flattens to `errorChain` text under the `UNKNOWN` code.
+      turnEnds = {
+        kind: 'error',
+        error: error instanceof LlmError
+          ? error.failure
+          : { message: errorChain(error), code: 'UNKNOWN' },
+      }
+      this.throwError(error)
+    } finally {
+      try {
+        // oxlint-disable-next-line typescript/no-non-null-assertion -- every exit assigns a turn ending
+        this.session.append('turn/end', { turn, reason: turnEnds! })
+      } catch (error: unknown) {
+        this.throwError(error)
+      }
+    }
+    if (!this.inbox.hasPending) return false
+    phase.abort = new AbortController()
+    // A fresh controller makes a latch set on the old one stale: the live driver claims the queue itself.
+    phase.wakeRequested = false
+    phase.step = 0
+    return true
+  }</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row"><div class="row-text"><h3>四个钩子：loop 不含策略，策略都挂在钩子上</h3>
+<p>loop 只开了四个钩子：<code>agent/pre-step</code>（waterfall，可以改写或拒绝这一步）、<code>agent/request</code>（waterfall，替换冻结的调用配置）、<code>agent/request-error</code>（waterfall，返回 <code>{ kind: 'retry' }</code> 表示由我负责恢复）、<code>agent/turn-stopping</code>（serial，turn 即将结束前的最后机会）。</p>
+<p><code>agent/request</code> 的注释值得细读：它“cannot mutate messages”，模型可见的内容必须走写入日志的通道。<code>agent/turn-stopping</code> 的注释则写明了“Data decides, so listener order cannot change the outcome”：反对结束的监听器不是返回一个布尔值，而是往 inbox 里 steer，loop 再读一次 inbox 决定是否继续。</p>
+<p>core 里没有 <code>maxSteps</code>。防失控的保护全在插件里：<code>packages/guard/repeat-tool-reminder</code>、goal 的 <code>maxGoalRounds</code> 等。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/core/agent/src/runtime-types.ts:320-353">仓库原文 · packages/core/agent/src/runtime-types.ts:320-353</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">    'agent/pre-step'(this: Scoped&lt;Agent&gt;, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal }, next: () =&gt; Promise&lt;PreStepDecision&gt;): Promise&lt;PreStepDecision&gt;
+    /**
+     * Replace the frozen call configuration. `await next()` yields the config
+     * the machine would use (agent options on the first request, the logged
+     * header afterwards); return a replacement to switch. On step admission,
+     * this runs after assembly and `step/start`, before the system prompt and
+     * accepted user batch are committed. Cancellation here or during subsequent
+     * `prepareCall()` resolution commits neither. The prepared call capability
+     * governs prompt admission. Model-visible content must use logged channels;
+     * this waterfall cannot mutate messages.
+     * @param payload.agent - the agent making the model call.
+     * @param payload.turn - the open turn number.
+     * @param payload.step - the step whose request this is.
+     * @param payload.signal - the current turn's explicit abort signal.
+     * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
+     * @mode waterfall
+    */
+    'agent/request'(this: Scoped&lt;Agent&gt;, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal }, next: () =&gt; Promise&lt;LlmCallConfig&gt;): Promise&lt;LlmCallConfig&gt;
+    /**
+     * Handle one failed model-request attempt before the loop retries or closes
+     * its step. A listener returns `{ kind: 'retry' }` without calling `next()`
+     * when it owns recovery, or calls `next()` to delegate. The default
+     * `undefined` leaves the failure terminal.
+     * @param payload.agent - the agent whose request failed.
+     * @param payload.turn - the turn containing the failed request.
+     * @param payload.step - the step containing the failed request attempt.
+     * @param payload.provider - the provider selected for the failed request.
+     * @param payload.failure - serializable facts normalized at the final adapter boundary.
+     * @param payload.retryPolicy - the policy of the adapter registration that served the failed request.
+     * @param payload.signal - the turn abort signal.
+     * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
+     * @mode waterfall
+     */
+    'agent/request-error'(this: Scoped&lt;Agent&gt;, payload: { agent: Agent; turn: number; step: number; provider: string; failure: LlmFailure; retryPolicy: ResolvedRetryPolicy | undefined; signal: AbortSignal }, next: () =&gt; Promise&lt;RequestErrorAction&gt;): Promise&lt;RequestErrorAction&gt;</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure>
+<figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/core/agent/src/runtime-types.ts:364-381">仓库原文 · packages/core/agent/src/runtime-types.ts:364-381</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">    /**
+     * The turn is about to close: the model owes no response (no live tool
+     * calls, no fresh steering). Awaited before the boundary commits — a
+     * listener that objects steers (`agent.steer(...)`) and the machine
+     * re-reads its inbox: fresh steering runs another step, none closes the
+     * turn. Data decides, so listener order cannot change the outcome. The
+     * inverse control (stop a tool loop early) is data too: a tool result
+     * carrying `concludesTurn` ends the turn at its step. The conclusion
+     * never short-circuits already-submitted next-step work: same-step
+     * `additionalContexts` or racing steering still runs, and the turn
+     * closes only when that inbox drains.
+     * @param payload.agent - the agent whose turn is at its stop boundary.
+     * @param payload.turn - the turn about to close.
+     * @param payload.signal - the current turn's explicit abort signal.
+     * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
+     * @mode serial
+     */
+    'agent/turn-stopping'(this: Scoped&lt;Agent&gt;, payload: { agent: Agent; turn: number; signal: AbortSignal }): Promise&lt;void&gt; | void</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row"><div class="row-text"><h3><code>step()</code>：先绑定路由，再提交消息；失败先交给钩子</h3>
+<p><code>step()</code> 的 <code>while (true)</code> 是模型尝试循环。每次尝试先 <code>prepareRequest()</code>（跑 <code>agent/request</code> waterfall 并绑定路由），再根据 <code>preparedCall.systemPromptUpdate</code> 投影系统提示词并提交 <code>system/message</code>。用户消息只在 <code>firstAttempt</code> 时提交，所以重试不会重复准入。</p>
+<p>流被中断时，如果用户已经看到了一部分内容，<code>interruptedBlocks()</code> 把它们提交为 <code>interrupted: true</code> 的 <code>assistant/message</code>，下一次请求就包含“用户看到的东西”；什么都没看到，就只记一条 <code>assistant/attempt</code>。</p>
+<p>流正常结束但 <code>finish.kind</code> 是 <code>error</code> 或 <code>aborted</code> 时，loop 先记 <code>assistant/attempt</code>，再把失败交给 <code>agent/request-error</code> waterfall；默认值是 <code>undefined</code>，即失败终止。只有监听器返回 retry 才 <code>continue</code>。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/core/agent-loop/src/agent.ts:400-442">仓库原文 · packages/core/agent-loop/src/agent.ts:400-442</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">  private async step(decision: Extract&lt;PreparedStep, { kind: 'enter' }&gt;): Promise&lt;StepEndReason | null&gt; {
+    /* v8 ignore next -- private callers establish the running phase before executing a step */
+    if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": step outside running phase`)
+    const { turn, step, abort: { signal } } = this.phase
+    signal.throwIfAborted()
+
+    const { assembly } = decision
+    const renderedPrompt = renderPrompt(assembly)
+    let firstAttempt = true
+    while (true) {
+      const { config, preparedCall } = await this.prepareRequest(turn, step, signal)
+      const currentContext = this.loopCtx.systemPrompt.refreshContext(assembly, assembleContextFor(this, signal))
+      const sections = renderContextSections(currentContext)
+      const context = this.runtimeContext.project(joinContextSections(sections), sections)
+      signal.throwIfAborted()
+      const startsRequestSeries = firstAttempt &amp;&amp; decision.startsRequestSeries === true
+      const commits = this.systemPrompt.project(renderedPrompt, {
+        inHistory: preparedCall?.systemPromptUpdate === 'in-history',
+        startsSeries: startsRequestSeries
+          || this.requestSurfaceGeneration !== this.session.surface.contentGeneration
+          || (preparedCall?.toolUpdate === undefined &amp;&amp; this.toolsChanged(assembly.tools)),
+      })
+      for (const { message, intent } of commits) {
+        this.session.append('system/message', { turn, step, message }, intent)
+      }
+      let contextAdmitted = false
+      if (firstAttempt) {
+        for (const message of decision.messages) {
+          if (message.source.kind === 'runtime-context') {
+            if (context !== undefined &amp;&amp; !contextAdmitted) {
+              this.session.append('user/message', context, { surfaceOp: 'append' })
+              contextAdmitted = true
+            }
+          } else {
+            this.session.append('user/message', message, { surfaceOp: 'append' })
+          }
+        }
+      }
+      if (context !== undefined &amp;&amp; !contextAdmitted) {
+        this.session.append('user/message', context, { surfaceOp: 'append' })
+      }
+      firstAttempt = false
+      const request = this.buildRequest(config, preparedCall, assembly.tools, { turn, step }, startsRequestSeries, signal)</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure>
+<figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/core/agent-loop/src/agent.ts:504-527">仓库原文 · packages/core/agent-loop/src/agent.ts:504-527</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">      try {
+        const finish = live.finish
+        if (finish.kind === 'error' || finish.kind === 'aborted') {
+          live.settle(
+            'assistant/attempt',
+            () =&gt; this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
+          )
+          const action = await this.dispatch.waterfall(
+            'agent/request-error', {
+              turn,
+              step,
+              provider: request.provider,
+              failure: finish.failure,
+              retryPolicy: preparedCall?.retryPolicy,
+              signal,
+            },
+            () =&gt; Promise.resolve&lt;RequestErrorAction&gt;(undefined),
+          )
+          signal.throwIfAborted()
+          if (action?.kind !== 'retry') {
+            throw new LlmError(finish.failure.message, finish.failure.code, finish.failure)
+          }
+          continue
+        }</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row"><div class="row-text"><h3>错误即数据：adapter 抛出的异常变成带内的 <code>finish</code></h3>
+<p>为什么重试能做成一个插件？因为 adapter 抛出的任何异常都会在 LLM 层边界被归一化成 <code>LlmFailure</code>，再包进一个 <code>finish</code> chunk。loop 看到的永远是同一种流协议，不用 try/catch 各家 SDK 的异常。</p>
+<p><code>llm-retry</code> 就是 <code>agent/request-error</code> 的一个标准监听器。它有两个值得学的地方：每次重试<strong>先写日志</strong>（<code>llm/retry</code>，等待结束后再写 <code>llm/retry-started</code>），然后才返回 <code>{ kind: 'retry' }</code>；重试计数不放在内存变量里，而是一个 session projection，从 <code>llm/retry</code> 事件折叠出来，遇到 <code>step/start</code> 或 <code>turn/end</code> 清零。所以恢复会话后计数依然正确。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/llm/llm/src/index.ts:1160-1169">仓库原文 · packages/llm/llm/src/index.ts:1160-1169</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">/** Convert one adapter throw into the stream protocol's terminal outcome. */
+function adapterFailureChunk(error: unknown, signal?: AbortSignal): StreamChunk {
+  const failure = normalizeLlmFailure(error)
+  return {
+    type: 'finish',
+    reason: signal?.aborted || failure.code === 'ABORTED'
+      ? { kind: 'aborted', failure }
+      : { kind: 'error', failure },
+  }
+}</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure>
+<figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/llm/llm-retry/src/index.ts:125-138">仓库原文 · packages/llm/llm-retry/src/index.ts:125-138</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">  ctx.sessionProjections.register({
+    key: 'llmRetry',
+    stateVersion: 1,
+    stateSchema: llmRetryStateSchema,
+    init: () =&gt; ({}),
+    apply: (state, event) =&gt; {
+      if (event.type === 'step/start' || event.type === 'turn/end') return {}
+      if (event.type !== 'llm/retry') return state
+      const key = retryStateKey(event.data.provider, event.data.policyKey)
+      const entry = state[key]
+      if (entry?.retry === event.data.retry &amp;&amp; entry.retryId === event.data.retryId) return state
+      return { ...state, [key]: { retry: event.data.retry, retryId: event.data.retryId } }
+    },
+  })</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure>
+<figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/llm/llm-retry/src/index.ts:188-191">仓库原文 · packages/llm/llm-retry/src/index.ts:188-191</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">    agent.session.append('llm/retry', eventData)
+    if (!await cancellableDelay(delayMs, fusedSignal)) return
+    agent.session.append('llm/retry-started', { retryId, turn, step, retry })
+    return { kind: 'retry' }</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row"><div class="row-text"><h3>工具并行执行，但严格按模型顺序提交</h3>
+<p>工具调用按“exclusive 屏障 + 有上限的并行池”调度，默认上限 10（<code>maxParallelToolCalls</code>）。工具要并行，必须显式声明 <code>isConcurrencySafe</code>，而且分类是 fail closed 的：没声明、返回值不是精确的 <code>true</code>、或者分类函数抛错，一律按 exclusive 处理。</p>
+<p>执行可以乱序结束，提交不能。<code>commitReady()</code> 只沿着模型顺序的连续槽位推进 <code>committed</code>，前面的结果没回来，后面的就等着。这样日志里 <code>tool/call</code> / <code>tool/result</code> 的顺序与模型输出一致，DeepSeek 的 <code>serialize()</code> 也不会因为未配对的调用拒绝请求（<code>serialize.ts:130-145</code>）。</p>
+<p>取消时，已启动的工具等它跑完并提交；还没启动的调用会补写一对 <code>tool/call</code> + <code>tool/result</code>，结果是 <code>TOOL_ABORTED_BEFORE_DISPATCH</code>。日志始终是闭合的。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/core/tools/src/index.ts:1309-1318">仓库原文 · packages/core/tools/src/index.ts:1309-1318</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">  executionMode(exec: ToolExecutionInput): ToolExecutionMode {
+    const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined)
+    if (!tool?.isConcurrencySafe) return { kind: 'exclusive' }
+    try {
+      const concurrencySafe: unknown = tool.isConcurrencySafe(exec.arguments)
+      return concurrencySafe === true ? { kind: 'parallel' } : { kind: 'exclusive' }
+    } catch {
+      return { kind: 'exclusive' }
+    }
+  }</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure>
+<figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/core/agent-loop/src/tool-calls.ts:146-160">仓库原文 · packages/core/agent-loop/src/tool-calls.ts:146-160</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">  // `committed` advances only across contiguous model-order slots.
+  const commitReady = async (): Promise&lt;void&gt; =&gt; {
+    while (committed &lt; group.length) {
+      const slot = slots[committed]
+      if (slot === undefined) break
+      const call = group[committed]
+      const result = slot.needsPost
+        ? await ctx.tools[TOOL_RUNTIME_SCHEDULER].finalize(slot.exec, slot.result)
+        : ctx.tools[TOOL_RUNTIME_SCHEDULER].finish(slot.exec, slot.result)
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- bounded index
+      appendToolResult(session, turn, step, call!.block, result, callSeqs[committed]!)
+      for (const context of result.additionalContexts ?? []) acceptContext(context)
+      concluded ||= result.concludesTurn === true
+      committed++
+    }</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure>
+<figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/core/agent-loop/src/tool-calls.ts:249-260">仓库原文 · packages/core/agent-loop/src/tool-calls.ts:249-260</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">/** Append the durable call/result pair for a model call skipped after cancellation. */
+function appendSkippedToolCall(session: Session, turn: number, step: number, block: ToolCallBlock): void {
+  const callSeq = appendToolCall(session, turn, step, block)
+  appendToolResult(session, turn, step, block, {
+    content: [{ type: 'text', text: 'Error: tool call aborted before dispatch' }],
+    isError: true,
+    error: {
+      message: 'tool call aborted before dispatch',
+      info: { name: 'AbortError', code: TOOL_ABORTED_BEFORE_DISPATCH },
+    },
+  }, callSeq)
+}</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row row-only-text"><div class="row-text"><h3>阅读清单</h3></div><div class="row-media"></div></div>
+<div class="row-wide"><table>
+  <thead><tr><th>顺序</th><th>文件与行号</th><th>读什么</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td><code>docs/agent-lifecycle.md:9-91</code></td><td>官方的 turn/step 时序图。<code>session/event</code> 是持久事实，<code>agent/*</code> 是实时协调（<code>:7,83,87</code>）</td></tr>
+    <tr><td>2</td><td><code>docs/subsystems/core.md:1-60</code>，<code>packages/core/agent-loop/README.md:80-130</code></td><td>主干表、request series、准入规则、失败与取消</td></tr>
+    <tr><td>3</td><td><code>agent.ts</code>：inbox <code>154-181</code>，阶段机 <code>42-50,214-265</code>，<code>preStep</code> <code>267-288</code>，<code>turn()</code> <code>298-398</code>，<code>step()</code> <code>400-561</code>，<code>prepareRequest</code> <code>564-613</code>，<code>buildRequest</code> <code>616-704</code></td><td>驱动本身。重点看 max-tokens 的粘性、<code>ToolCallRecovery</code>、取消时保留可见前缀（<code>462-503</code>）</td></tr>
+    <tr><td>4</td><td><code>agent-loop/src/inbox.ts:20-60,109-114</code>，<code>agent-loop/src/assistant-stream.ts:37-109</code></td><td>inbox 是从 <code>agent/inbox/spliced</code> 折叠出来的投影；流帧的 <code>end</code> 一定在持久 append 之后才发</td></tr>
+    <tr><td>5</td><td><code>agent-loop/src/tool-calls.ts:60-290</code></td><td>exclusive 屏障、滚动并行池（默认 10，见 <code>constants.ts:6</code>）、按模型顺序提交、取消时补写合成结果</td></tr>
+    <tr><td>6</td><td><code>docs/subsystems/llm-streaming.md</code>，<code>packages/llm/llm/src/index.ts:871-1170</code></td><td><code>prepareCall</code> 只绑定一次（复用或配置漂移时抛 <code>INVALID_PREPARED_CALL</code>）、<code>adapterStream</code> 的投影、<code>llm/stream</code> waterfall</td></tr>
+    <tr><td>7</td><td><code>packages/llm/llm/src/assembler.ts:169-179</code></td><td><code>interruptedBlocks()</code>：被中断时，用户已经看到的内容怎样落盘</td></tr>
+    <tr><td>8</td><td><code>packages/llm/llm-deepseek/src/adapter.ts:51-149</code>，<code>serialize.ts:26-167</code>，<code>translate.ts:34-165</code>，<code>replay.ts:29-63</code>，<code>transport.ts:39-60</code></td><td>DeepSeek 线协议：Anthropic 兼容的 <code>/v1/messages</code>、thinking 签名回放、独立的缓存计数、工具配对校验、错误码映射</td></tr>
+    <tr><td>9</td><td><code>packages/llm/llm-retry/src/index.ts:108-243</code>，<code>packages/llm/llm/src/retry-policy.ts:14-24</code></td><td>标准的 <code>agent/request-error</code> 插件</td></tr>
+    <tr><td>10</td><td><code>packages/goal/goal-round-driver/src/index.ts:164-192,258-285,364-400</code>，<code>packages/subagent/subagent-fork-in-process/src/index.ts:1-80</code>，<code>packages/subagent/subagent/src/manager.ts:680-691,1182-1195</code></td><td>自主性是组合出来的：goal 是空闲时 <code>followup</code>，fork 是用已闭合的 turn 前缀播种，子 agent 结果是往父 inbox 投消息</td></tr>
+    <tr><td>11</td><td><code>docs/event-producer-consumer.md</code></td><td>当查找表用：每个事件谁生产、谁消费</td></tr>
+  </tbody>
+</table></div>
+<div class="row row-only-text"><div class="row-text"><h3>动手练习</h3></div><div class="row-media"></div></div>
+<div class="row-wide"><table>
+  <thead><tr><th>练习</th><th>做法</th><th>观察什么</th></tr></thead>
+  <tbody>
+    <tr><td>1. 调用图</td><td>在纸上画 <code>turn() → preStep() → step() → prepareRequest() → buildRequest() → executeToolCalls()</code>，每个节点标行号</td><td>哪些调用在重试循环里面，哪些在外面</td></tr>
+    <tr><td>2. 逐行注释快照</td><td>打开 <code>snapshots/sdk/max-tokens-continue/session.v4.jsonl</code> 和 <code>snapshots/sdk/multi-turn/</code>，给每种事件标上写出它的 <code>agent.ts</code> 行号</td><td>事件顺序与代码顺序一一对应</td></tr>
+    <tr><td>3. 跑测试再弄坏它</td><td>跑 <code>packages/core/agent-loop/tests/loop.spec.ts</code>、<code>cancel.spec.ts</code>、<code>tool-calls.spec.ts</code>，改掉一条断言</td><td>失败信息长什么样</td></tr>
+    <tr><td>4. 10 行的 pre-step 插件</td><td>监听 <code>agent/pre-step</code>，在第 3 个 step 返回 <code>{kind:'reject'}</code></td><td><code>turn/end {reason:{kind:'blocked'}}</code></td></tr>
+    <tr><td>5. 把 SSE 喂给 translate</td><td>参照 <code>packages/llm/llm-deepseek/tests/adapter.spec.ts</code>，手写一份 SSE 记录喂给 <code>translate()</code></td><td>chunk 序列；<code>signature_delta</code> 被吞掉，转存为回放条目</td></tr>
+    <tr><td>6. 未配对的工具调用</td><td>用最后一条 assistant 消息带未配对工具调用的历史去调 <code>serialize()</code></td><td>本地直接抛 <code>INVALID_REQUEST</code>（<code>serialize.ts:130-145</code>）</td></tr>
+    <tr><td>7. 限流重试</td><td>用 <code>packages/test-support/llm-mock-server</code> 返回 429 加 <code>retry-after: 2</code></td><td>日志里依次出现 <code>llm/retry</code> 和 <code>llm/retry-started</code></td></tr>
+    <tr><td>8. 并行顺序</td><td>在 <code>tool-calls.spec.ts</code> 里构造 <code>[parallel, exclusive, parallel]</code> 三个带延迟的调用，设 <code>maxParallelToolCalls: 2</code>，在第 3 个调用时取消</td><td>提交顺序始终等于模型顺序；未启动的调用得到 <code>TOOL_ABORTED_BEFORE_DISPATCH</code></td></tr>
+  </tbody>
+</table></div>
+<div class="row row-only-text"><div class="row-text"><h3>自测题</h3></div><div class="row-media"></div></div>
+<div class="row-wide"><table>
+  <thead><tr><th>问题</th><th>答案线索</th></tr></thead>
+  <tbody>
+    <tr><td><code>agent/request-error</code> 返回 retry 时，为什么只重新准备调用，不重跑 pre-step、也不重新准入用户消息？</td><td><code>agent.ts:504-527</code>；“看什么”和“拿到成功响应”是两件事</td></tr>
+    <tr><td>core 没有 <code>maxSteps</code>，防止失控的保护在哪？</td><td><code>packages/core/agent-loop/src/index.ts:303-357</code>；<code>packages/guard/repeat-tool-reminder/src/index.ts:1-7</code>；goal 的 <code>maxGoalRounds</code></td></tr>
+    <tr><td>用户中途取消时，为什么要把已经可见的文本提交为 <code>interrupted: true</code> 的 <code>assistant/message</code>？</td><td><code>agent.ts:462-503</code>：下一次请求要包含用户看到的东西</td></tr>
+    <tr><td>并行执行的工具，结果为什么必须按模型顺序提交？</td><td><code>tool-calls.ts:122-247</code>；<code>serialize.ts:130-145</code> 拒绝未配对的调用；确定性回放</td></tr>
+    <tr><td>adapter 抛出的异常为什么要转成带内的 <code>finish{kind:'error'}</code>？</td><td><code>packages/llm/llm/src/index.ts:1160-1169</code>；只有这样重试才能做成策略插件</td></tr>
+    <tr><td><code>isConcurrencySafe</code> 为什么只认精确的 <code>true</code>？</td><td><code>packages/core/tools/src/index.ts:1309-1318</code>：分类按 fail closed 设计</td></tr>
+    <tr><td>重试计数为什么做成 session projection，而不是内存变量？</td><td><code>packages/llm/llm-retry/src/index.ts:125-138</code>：恢复会话后仍然正确</td></tr>
+    <tr><td>goal、子 agent 结果、Stop hook 分别借用了 loop 的哪个入口？</td><td><code>followup</code>（<code>goal-round-driver/src/index.ts:164-192</code>）；<code>inject</code>/<code>steer</code>/<code>followup</code>（<code>manager.ts:1182-1195</code>）；<code>agent/turn-stopping</code></td></tr>
+  </tbody>
+</table></div>
+</section>
+<section class="sec"><h2>第 3 周：上下文、缓存、压缩，全都只是日志变换</h2>
+<div class="row row-only-text"><div class="row-text"><p>这一周要建立一个模型：会话是一份只追加的事件日志，模型看到的是对这份日志做确定性 *surface* 折叠的结果。所有改变上下文的东西，包括系统提示词、AGENTS.md、技能目录、运行时事实和压缩摘要，都是带类型化来源（<code>source.kind</code>）的 surface 事件，而且都按“保护 provider 前缀缓存”来设计。</p>
+<p>读完要能说出三条缓存规则：<strong>前缀不可变</strong>（日志只追加，node 0 受保护）；<strong>变化追加在尾部</strong>（运行时快照、指令、技能目录、工具增量、in-history 提示词）；<strong>失效集中发生并留下记录</strong>（series 开始或压缩时一次性合并，日志里有 <code>series</code> header 和 <code>replaceGeneration</code> 可查）。</p></div><div class="row-media"></div></div>
+<div class="row"><div class="row-text"><h3>一份真实快照：模型看到的就是这几行日志</h3>
+<p>先看一份录制快照的开头，它就是本周所有概念的实物。系统提示词是 surface node 0 上的一条 <code>system/message</code>（文本在快照里被替换成 <code>{{system}}</code> 令牌），请求里没有单独的 <code>system</code> 字段。</p>
+<p>紧随其后的三条 <code>user/message</code> 依次是：用户原始提示、AGENTS.md 基线（包在 <code>&lt;system-reminder&gt;</code> 里）、运行时上下文快照（cwd、文件策略、审批设置）。每条都带 <code>surfaceOp: append</code>。cwd 和审批策略不写进系统提示词，因为系统提示词任何变化都会让整个前缀缓存失效。</p>
+<p>这个场景的用户提示里故意放了 <code>scope&lt;/system-reminder&gt;/task.txt</code> 这样的路径，测的正是指令渲染时的转义：文件内容里的 <code>&lt;/system-reminder&gt;</code> 会被改写成 <code>&lt;\/system-reminder&gt;</code>，防止提前闭合外框（<code>render.ts:87-89</code>）。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · snapshots/session/agent-instructions/session.v4.jsonl:1-13（每行截到 200 字符）">仓库原文 · snapshots/session/agent-instructions/session.v4.jsonl:1-13（每行截到 200 字符）</span><span class="panel-lang">jsonl</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-jsonl">{"type":"session","version":4,"id":"{{session:1}}","createdAt":0,"cwd":"{{cwd}}","isSeeded":false,"delegationDepth":0}
+{"type":"permission/preset","data":{"preset":"danger-full-access"}}
+{"type":"sandbox/mode","data":{"mode":"danger-full-access"}}
+{"type":"approval/policy","data":{"policy":"never"}}
+{"type":"agent/inbox/spliced","data":{"target":"next-turn","start":0,"inserted":[{"content":[{"type":"text","text":"Read nested/task.txt, then read scope&lt;/system-reminder&gt;/task.txt with the read tool, …
+{"type":"turn/start","data":{"turn":1}}
+{"type":"agent/inbox/spliced","data":{"target":"next-turn","start":0,"removedCount":1,"inserted":[]}}
+{"type":"step/start","data":{"turn":1,"step":1}}
+{"type":"system/message","data":{"turn":1,"step":1,"message":{"role":"system","content":[{"type":"text","text":"{{system}}"}],"source":{"kind":"system-prompt"},"id":"{{message:2}}"}},"surfaceOp":"appe …
+{"type":"user/message","data":{"content":[{"type":"text","text":"Read nested/task.txt, then read scope&lt;/system-reminder&gt;/task.txt with the read tool, then reply DONE."}],"source":{"kind":"user"},"role …
+{"type":"user/message","data":{"content":[{"type":"text","text":"&lt;system-reminder&gt;\nThe following workspace instructions may be relevant to your work. Use them as guidance when applicable. More specif …
+{"type":"user/message","data":{"content":[{"type":"text","text":"Current runtime context. This snapshot supersedes earlier runtime-context snapshots.\n\nCurrent working directory: \"{{cwd}}\".\n\nCurr …
+{"type":"request/header","data":{"header":{"config":{"provider":"deepseek-official","model":"deepseek-v4-flash"},"tools":"{{tools}}"},"reason":"initial"}}</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure>
+<figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/context/agent-instructions/src/render.ts:87-89">仓库原文 · packages/context/agent-instructions/src/render.ts:87-89</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">function escapeInstructionFrameBody(body: string): string {
+  return body.replaceAll(SYSTEM_REMINDER_CLOSE, '&lt;\\/system-reminder&gt;')
+}</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row"><div class="row-text"><h3>系统提示词变了：追加，还是改写 node 0？</h3>
+<p><code>SystemPromptProjection.project()</code> 是第 6 条精髓最集中的代码。没有 head 时追加一条；路由<strong>不支持</strong> in-history 更新、或者本次开启了新的 request series、或者提示词为空时，把 node 0 之后的提示词节点清空并改写 node 0；否则（例如 <code>deepseek-flash</code> 这类 in-history 路由），只要最新文本变了，就在历史尾部<strong>追加</strong>一条新的 <code>system/message</code>。</p>
+<p>背后的道理写在设计笔记 “in-history system prompt replacement” 里：改写 node 0 等于放弃整段缓存；但如果这一步本来就要开启新 series（缓存已经丢了），就顺便把追加的副本合并回 node 0，把账一次结清。</p>
+<p>运行时上下文用同一套思路：<code>RuntimeContextProjection.project()</code> 只在渲染文本与上一份保留的快照不同时才产出一条新 user 消息，否则返回 <code>undefined</code>，什么都不写。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/core/agent-loop/src/runtime-context.ts:88-110">仓库原文 · packages/core/agent-loop/src/runtime-context.ts:88-110</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">  project(rendered: string, input: SystemPromptDecisionInput): SystemPromptCommit[] {
+    const nodes = this.systemNodes()
+    const head = nodes[0]
+    if (head === undefined) {
+      return [{ message: createSystemMessage(rendered), intent: { surfaceOp: 'append' } }]
+    }
+    const latest = nodes.findLast(node =&gt; node.text !== '') ?? head
+    if (!input.inHistory || input.startsSeries || rendered.length === 0) {
+      const updates = nodes.slice(1).filter(node =&gt; node.text !== '')
+        .map(node =&gt; this.replace(node.seq, ''))
+      if (head.text !== rendered) updates.push(this.replace(head.seq, rendered))
+      return updates
+    }
+    if (latest.text === rendered) return []
+    return [{ message: createSystemMessage(rendered), intent: { surfaceOp: 'append' } }]
+  }
+
+  private replace(seq: SessionSeq, text: string): SystemPromptCommit {
+    return {
+      message: createSystemMessage(text),
+      intent: { surfaceOp: { op: 'replace', startSeq: seq, endSeq: seq }, sourceEventSeqs: [seq] },
+    }
+  }</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure>
+<figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/core/agent-loop/src/runtime-context.ts:150-163">仓库原文 · packages/core/agent-loop/src/runtime-context.ts:150-163</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">   * @returns a candidate user message, or `undefined` when no update is needed.
+   */
+  project(current: string, sections: readonly ContextSnapshotSection[]): UserMessage | undefined {
+    if (this.retained === undefined &amp;&amp; current.length === 0) return
+    const snapshot = current.length === 0 ? CLEARED : current
+    if (this.retained?.text === snapshot) return
+    return createUserMessage({
+      content: [{ type: 'text', text: snapshot }],
+      // The cleared marker has no contributions left to attribute.
+      source: sections.length === 0
+        ? { kind: SOURCE }
+        : { kind: SOURCE, form: 'snapshot', sections },
+    })
+  }</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row"><div class="row-text"><h3>压缩：从 node 1 开始选区间，不拆工具配对，摘要必须更小</h3>
+<p>压缩阈值是 <code>floor(min(W × 0.8, W − O − 65,536))</code>：W 是 adapter 按路由报告的上下文窗口，O 是输出预留，65,536 是默认 headroom。超过阈值就触发；provider 报告上下文溢出时也会触发（这时 <code>retainTokens=0</code>）。</p>
+<p>区间选择有三条硬约束。第一，surface node 0 上的 <code>system/message</code> 永远不进区间，所以“系统提示词 + 工具”这段前缀在压缩后依然命中缓存。第二，从尾部往前累加 token，保留约等于 <code>retainTokens</code> 的最近尾巴原样不动。第三，切点不能把 assistant 的工具调用和它的结果拆开，不平衡就继续往前挪。</p>
+<p>摘要生成后还有一道检查：带外框的摘要估算 token 数必须<strong>小于</strong>被替换内容的路由 token 数，否则抛错放弃。压缩在日志里只是一条带 <code>surfaceOp.replace</code> 的 <code>user/message</code>，原始事件仍留在日志里。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/compaction/compaction-basic/src/config.ts:191-194">仓库原文 · packages/compaction/compaction-basic/src/config.ts:191-194</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">  const thresholdTokens = Math.floor(Math.min(
+    contextWindow * policy.thresholdRatio,
+    pressureBudgetTokens,
+  ))</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure>
+<figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/compaction/compaction-basic/src/region.ts:107-155">仓库原文 · packages/compaction/compaction-basic/src/region.ts:107-155</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">/**
+ * Resolve the next range starting at the first non-system surface node while
+ * retaining a priced recent tail and never splitting an assistant
+ * tool-call/result pair. A `system/message` at surface node 0 is never inside
+ * the range; without one the range starts at node 0.
+ * @param session - session supplying authoritative current surface positions.
+ * @param measurement - unified pressure and surface measurement from the conversation meter.
+ * @param retainTokens - minimum recent tail budget retained verbatim.
+ * @returns the inclusive positional seq range to compact, or `null`.
+ */
+export function selectCompactableRange(
+  session: Session,
+  measurement: TokenMeasurement,
+  retainTokens: number,
+): { start: SessionSeq; end: SessionSeq } | null {
+  const pricedNodes = measurement.nodes
+  if (pricedNodes.length === 0) return null
+
+  const surfaceNodes = session.surface.nodes
+  if (surfaceNodes.length !== pricedNodes.length
+    || surfaceNodes.some((seq, index) =&gt; seq !== pricedNodes[index]?.seq)) {
+    throw new Error('compaction: token-meter surface does not match the current session surface')
+  }
+  // oxlint-disable-next-line typescript/no-non-null-assertion
+  const firstIdx = systemHead(session, surfaceNodes[0]!) === undefined ? 0 : 1
+
+  let accumulated = 0
+  let keepFromIdx = pricedNodes.length
+  for (let index = pricedNodes.length - 1; index &gt;= 0; index -= 1) {
+    // oxlint-disable-next-line typescript/no-non-null-assertion
+    accumulated += pricedNodes[index]!.tokens
+    keepFromIdx = index
+    if (accumulated &gt;= retainTokens) break
+  }
+  if (keepFromIdx &lt;= firstIdx) return null
+
+  while (keepFromIdx &gt; firstIdx) {
+    // oxlint-disable-next-line typescript/no-non-null-assertion
+    if (toolPairingBalancedBefore(session, surfaceNodes[keepFromIdx]!)) break
+    keepFromIdx -= 1
+  }
+  if (keepFromIdx &lt;= firstIdx) return null
+
+  // oxlint-disable-next-line typescript/no-non-null-assertion
+  const first = surfaceNodes[firstIdx]!
+  // oxlint-disable-next-line typescript/no-non-null-assertion
+  const cutoff = surfaceNodes[keepFromIdx - 1]!
+  return { start: first, end: cutoff }
+}</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure>
+<figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/compaction/compaction-basic/src/region.ts:417-422">仓库原文 · packages/compaction/compaction-basic/src/region.ts:417-422</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">  const framedSummaryTokenCount = dependencies.meter.estimateMessage(checkpointMessage)
+  if (framedSummaryTokenCount &gt;= prepared.shadowedRouteTokenCount) {
+    throw new Error(
+      `summary is not smaller than the shadowed content (${framedSummaryTokenCount} estimated framed tokens &gt;= ${prepared.shadowedRouteTokenCount})`,
+    )
+  }</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row"><div class="row-text"><h3>分叉只是复制前缀，再补一个 end-seed</h3>
+<p>会话持久化只有 JSONL 一种格式（SQLite 已删掉，理由见 <code>.agents/notes/implemented/simplification/2026-08-30-jsonl-only-session-persistence.md</code>），默认写成带校验和的 zstd 帧，200 ms 一批加 fsync，每个会话一个写者，用 <code>flock</code> 保证。持久化层从不截断或修复残缺的尾部：中断的 turn 由读取方追加合成的收尾事件。</p>
+<p>分叉是最能体现“一切皆日志变换”的地方：<code>buildForkSeed</code> 复制到边界为止的事件前缀，追加一条 <code>session/end-seed {inherited: true}</code>，再补上未闭合 turn 的收尾事件。子会话从这份种子开始继续追加，前缀和父会话逐字节一致，缓存自然可以复用。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/core/session/src/fork.ts:21-29">仓库原文 · packages/core/session/src/fork.ts:21-29</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">export function buildForkSeed(events: readonly SessionEvent[], boundary: SessionSeqType): SessionEvent[] {
+  const prefix = events.slice(0, boundary + 1)
+  prefix.push({
+    type: 'session/end-seed', seq: SessionSeq(boundary + 1),
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- the caller validated this exact source event.
+    time: events[boundary]!.time,
+    data: { inherited: true },
+  })
+  return prefix.concat(openTurnClosers(prefix, { kind: 'forked' }))</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row row-only-text"><div class="row-text"><h3>阅读清单</h3></div><div class="row-media"></div></div>
+<div class="row-wide"><table>
+  <thead><tr><th>顺序</th><th>文件与行号</th><th>读什么</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td><code>.agents/notes/implemented/architecture/2026-09-02-system-prompt-as-surface-node.md</code></td><td>心智模型：系统提示词是 surface node 0，请求里没有 <code>system</code> 字段。<strong>它写的 step 顺序已经过时，见最后一节</strong></td></tr>
+    <tr><td>2</td><td><code>docs/subsystems/session.md:296-445,666-745,798-802</code></td><td><code>SurfaceOp</code>、<code>replaceGeneration</code>、<code>deriveMessages</code>（有缓存，结果冻结）、分叉、end-seed、“<code>event.data</code> 必须可 JSON 序列化”</td></tr>
+    <tr><td>3</td><td><code>packages/core/system-prompt/src/index.ts:127-172,193-228,563-668</code></td><td><code>SECTION_ORDERS</code> 的中央分配、运行时上下文的另一套顺序、<code>toolOrder</code> 中的 <code>&lt;unlisted-tools&gt;</code>、<code>refreshContext</code> 与 <code>assemble</code></td></tr>
+    <tr><td>4</td><td><code>packages/core/agent-loop/src/runtime-context.ts</code>（164 行，全读）</td><td>系统提示词投影规则（<code>88-103</code>）；运行时上下文只在变化时追加（<code>113-164</code>）</td></tr>
+    <tr><td>5</td><td><code>.agents/notes/implemented/feature/2026-09-02-in-history-system-prompt-replacement.md</code></td><td>“Decision rule” 表，以及 “Alternatives considered”</td></tr>
+    <tr><td>6</td><td><code>.agents/notes/implemented/architecture/2026-09-20-dynamic-tool-updates.md</code></td><td>工具变化通过 <code>developer/message</code> 增量下发；同名工具 schema 变了，即使在 in-history 路由上也会让前缀失效</td></tr>
+    <tr><td>7</td><td><code>packages/context/agent-instructions/README.md</code>，<code>src/render.ts:16-17,87-89,348-405</code></td><td>完整的只追加上下文生产者：预算、截断、转义 <code>&lt;/system-reminder&gt;</code></td></tr>
+    <tr><td>8</td><td><code>packages/skill/tool-skill/src/index.ts:179-245,256-336</code>，<code>packages/skill/tool-skill/README.md:75,126,135-137</code></td><td>渐进披露；目录按条目摘要比对，不按渲染后的文字比对</td></tr>
+    <tr><td>9</td><td><code>packages/compaction/compaction-basic/README.md</code>，<code>src/index.ts:158-176,269-345</code>，<code>src/region.ts:99-156,420-563</code>，<code>packages/compaction/compaction/src/tool-pairing.ts:112-126</code>，<code>src/summarizer.ts:22-23,33,71</code></td><td>两个触发点、区间选择、摘要变小检查、稳定性复核、事务提交、热前缀复用</td></tr>
+    <tr><td>10</td><td><code>.agents/notes/implemented/architecture/2026-07-20-routed-model-context-and-compaction-policy.md</code>，<code>compaction-basic/src/config.ts:153-215</code></td><td>容量 W 由 adapter 按路由提供；阈值公式</td></tr>
+    <tr><td>11</td><td><code>docs/subsystems/persistence.md</code>，<code>packages/session/session-persistence-jsonl/README.md:54-82,108,144-165</code>，<code>src/storage.ts:36,277-280</code></td><td>单写者、200 ms 批次加 fsync、<code>session/flush</code> 屏障、zstd 帧、<code>flock</code></td></tr>
+    <tr><td>12</td><td><code>packages/core/session/src/fork.ts:21-29</code>，<code>src/repair.ts:15-18,209-211</code>，<code>src/index.ts:1379-1398</code></td><td>分叉种子、<code>interruptedTurnClosers</code>、<code>TOOL_NOT_STARTED</code> 与 <code>TOOL_OUTCOME_UNKNOWN</code></td></tr>
+    <tr><td>13（加读）</td><td><code>packages/core/session/src/surface.ts</code></td><td>想彻底弄懂 surface 折叠就读它，先从 <code>assertSystemHeadRewrite</code>（<code>:493,539</code>）读起</td></tr>
+  </tbody>
+</table></div>
+<div class="row row-only-text"><div class="row-text"><h3>动手练习</h3></div><div class="row-media"></div></div>
+<div class="row-wide"><table>
+  <thead><tr><th>练习</th><th>做法</th><th>观察什么</th></tr></thead>
+  <tbody>
+    <tr><td>1. 手工折叠 surface</td><td>拿 <code>snapshots/session/agent-instructions/session.v4.jsonl:1-12</code>，用纸笔折叠出模型实际看到的消息序列</td><td><code>system/message</code>（<code>{{system}}</code>）→ 用户提示 → AGENTS.md 基线 → 运行时上下文快照，每条都是 <code>surfaceOp: append</code></td></tr>
+    <tr><td>2. in-history 投影</td><td>在 <code>packages/core/agent-loop/tests/system-prompt-projection.spec.ts</code> 里加一个 case：在 in-history 路由上切换两次 plan 模式，然后压缩</td><td>先产生两个追加的系统节点，压缩后合并回 node 0</td></tr>
+    <tr><td>3. 指令预算</td><td>用 <code>maxBytes: 300</code> 和三层嵌套的 AGENTS.md 跑一次，对照 <code>snapshots/session/agent-instructions-budget</code></td><td>先丢最宽泛的文件，再截断最具体的文件，出现 <code>Workspace instruction budget …</code> 提示</td></tr>
+    <tr><td>4. 强制压缩</td><td>在 <code>modelPolicies</code> 里给回放模型配 <code>thresholdRatio: 0.05</code>，跑一个多步会话，然后 <code>grep '"compaction/'</code></td><td><code>compaction/start → summary → end</code>，以及带 <code>surfaceOp.replace</code> 的那条 <code>user/message</code></td></tr>
+    <tr><td>5. 技能目录</td><td>在 <code>.dsh/skills/</code> 下建一个技能，会话中途先改它的描述，再只改正文</td><td>改描述会追加一条替换目录消息；只改正文不产生目录消息</td></tr>
+    <tr><td>6. 分叉与修复</td><td>从某个 <code>turn/end</code> 处分叉，diff 父子两份 JSONL；再对一个在 turn 中间截断的日志调 <code>interruptedTurnClosers</code></td><td>共同前缀、<code>session/end-seed {inherited:true}</code>、<code>isSeeded</code>；合成的收尾事件</td></tr>
+    <tr><td>7. 度量缓存</td><td>跑一个 20 步的会话，中途切换一个工具，比较支持和不支持 <code>toolUpdate</code> 两种路由下的 <code>usage.cacheReadTokens</code></td><td>增量下发和 series 重开分别要付多少代价</td></tr>
+  </tbody>
+</table></div>
+<div class="row row-only-text"><div class="row-text"><h3>自测题</h3></div><div class="row-media"></div></div>
+<div class="row-wide"><table>
+  <thead><tr><th>问题</th><th>答案线索</th></tr></thead>
+  <tbody>
+    <tr><td>cwd、审批策略为什么不放进系统提示词，而要做成追加在历史里的 user 消息？</td><td>in-history 设计笔记的 “Problem”；<code>runtime-context.ts:113-164</code></td></tr>
+    <tr><td>在 <code>deepseek-flash</code> 上，提示词变化为什么是追加，而不是改写 node 0？什么时候反过来合并？</td><td><code>runtime-context.ts:88-103</code>；<code>agent.ts:416-421</code>；“a series start already costs the cache”</td></tr>
+    <tr><td>压缩区间为什么总从 node 1 开始？这对缓存意味着什么？</td><td><code>region.ts:107-155</code>：系统提示词加工具这段前缀仍然命中缓存</td></tr>
+    <tr><td>溢出恢复时 <code>retainTokens=0</code>，压力触发的压缩却不是，为什么？</td><td><code>packages/compaction/compaction-basic/src/index.ts:269-345</code></td></tr>
+    <tr><td>压缩锁为什么最后才释放？<code>session/end-seed</code> 解决什么问题？</td><td><code>docs/subsystems/compaction.md:19-21</code>；<code>docs/subsystems/session.md:739-743</code></td></tr>
+    <tr><td>持久化层为什么不截断、不修复残缺的尾部？</td><td><code>docs/subsystems/persistence.md</code>（Crash recovery）：“a single turn can be huge”；收尾由读取方追加</td></tr>
+    <tr><td>为什么删掉 SQLite 持久化，只保留 JSONL？</td><td><code>.agents/notes/implemented/simplification/2026-08-30-jsonl-only-session-persistence.md</code></td></tr>
+    <tr><td>技能目录为什么按条目摘要比对，而不比对渲染后的文字？</td><td><code>packages/skill/tool-skill/README.md:75</code></td></tr>
+  </tbody>
+</table></div>
+</section>
+<section class="sec"><h2>第 4 周：工具管线与“默认进沙箱，例外才审批”</h2>
+<div class="row row-only-text"><div class="row-text"><p>这一周吃透两件事。第一件是工具调用的固定管线：<code>tool/call</code> 入日志 → <code>tools/pre-execute</code> waterfall（hook、审批）→ 单调 guard（只能拒绝）→ <code>tools/execute</code> 环绕 waterfall（超时）→ 工具体 → <code>tools/post-execute</code> → <code>finalizeContent</code> → <code>tools/result</code>。</p>
+<p>第二件是两个独立的安全旋钮：沙箱模式（<code>read-only</code> / <code>workspace-write</code> / <code>danger-full-access</code>）和审批策略（<code>ask</code> / <code>never</code>）。普通命令不逐条审批，直接在沙箱里跑；只有“一次性、严格更宽”的升级请求才会问人；除 <code>allowed-once</code> 以外的所有结果都按 fail closed 处理。</p>
+<p>还要注意 dsh 怎样分层：内核沙箱是真正的边界；fs 栅栏只是 containment；先读后改是为了正确性和并发安全；审批表达的是人的意图。</p></div><div class="row-media"></div></div>
+<div class="row"><div class="row-text"><h3>两个旋钮在默认产品里怎样组装</h3>
+<p>base bundle 把这些部件组装起来：<code>sandbox-policy</code> 的模式取 <code>$DSH_PERMISSION_MODE</code>，缺省 <code>workspace-write</code>；<code>approval</code> 的策略由同一个变量推导，只有 <code>danger-full-access</code> 时才是 <code>never</code>，其他都是 <code>ask</code>。三个 preset 把两个旋钮绑成常用组合。</p>
+<p><code>never</code> 的语义值得停下来想：它表示“拒绝”，不是“自动允许”。完全放开由沙箱模式 <code>danger-full-access</code> 表达，审批层从不替人自动批准。所以 <code>danger-full-access</code> + <code>never</code> 的组合里，请求升级会被确定性地拒绝，而这时也没有更宽的模式可升了。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/bundle/base/cordis.patch.yml:235-271">仓库原文 · packages/bundle/base/cordis.patch.yml:235-271</span><span class="panel-lang">YAML</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-yaml">    - id: sandbox
+      name: '@deepseek-ai/dsh-sandbox-local'
+
+    - id: sandbox-policy
+      name: '@deepseek-ai/dsh-sandbox-policy'
+      config:
+        mode: !!js process.env.DSH_PERMISSION_MODE ?? 'workspace-write'
+        workspaceRoot: !!js process.cwd()
+
+    - id: bash-sandbox
+      name: '@deepseek-ai/dsh-bash-sandbox'
+      disabled: !!js process.platform === 'win32'
+      config:
+        timeoutMs: 60000
+
+    - id: pwsh-sandbox
+      name: '@deepseek-ai/dsh-pwsh-sandbox'
+      disabled: !!js process.platform !== 'win32'
+
+    - id: approval
+      name: '@deepseek-ai/dsh-user-approval'
+      config:
+        policy: !!js "(process.env.DSH_PERMISSION_MODE ?? 'workspace-write') === 'danger-full-access' ? 'never' : 'ask'"
+
+    - id: permission
+      name: '@deepseek-ai/dsh-permission-presets'
+      config:
+        presets:
+          read-only:
+            sandbox: read-only
+            approval: ask
+          workspace-write:
+            sandbox: workspace-write
+            approval: ask
+          danger-full-access:
+            sandbox: danger-full-access
+            approval: never</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row"><div class="row-text"><h3>升级协议：只能严格变宽，只批一次，拒绝就停下解释</h3>
+<p>模型想做沙箱外的事，要在 bash 调用里带上 <code>sandbox_permissions</code>（目标模式）和 <code>justification</code>（给用户看的一句理由）。<code>approveEscalation</code> 依次检查：目标等于当前模式就直接放行；不是<strong>严格更宽</strong>就抛错（这是执行期检查，不是 schema 约束，因为当前模式是每次调用的事实）；没有审批服务或没有 agent 可路由，也抛错。</p>
+<p>审批结果是封闭的四种：只有 <code>allowed-once</code> 返回目标模式，并且只给发起请求的这一次调用用；<code>rejected</code> 的错误信息直接告诉模型 “it stays denied, so stop and explain instead of working around it”，堵住模型换个方式绕过去的路。</p>
+<p><code>WIDER_MODES</code> 表就是“严格更宽”的全部定义：<code>read-only</code> 可以升到另外两个，<code>workspace-write</code> 只能升到 <code>danger-full-access</code>。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/sandbox/sandbox/src/escalation.ts:28-31">仓库原文 · packages/sandbox/sandbox/src/escalation.ts:28-31</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">export const WIDER_MODES: Record&lt;string, readonly SandboxMode[]&gt; = {
+  'read-only': ['workspace-write', 'danger-full-access'],
+  'workspace-write': ['danger-full-access'],
+}</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure>
+<figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/sandbox/sandbox/src/escalation.ts:171-208">仓库原文 · packages/sandbox/sandbox/src/escalation.ts:171-208</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">export async function approveEscalation&lt;A, C&gt;(request: EscalationRequest, approval: EscalationApproval&lt;A, C&gt;): Promise&lt;SandboxMode&gt; {
+  const { requestedMode: mode, effectiveMode, justification, subject } = request
+  if (mode === effectiveMode) return effectiveMode
+  // Strict widening is an EXECUTION check against the call's effective mode —
+  // deliberately not a schema constraint (the enum is the closed target
+  // vocabulary; the effective mode is per-call truth).
+  if (!(WIDER_MODES[effectiveMode] ?? []).includes(mode as SandboxMode)) {
+    throw new Error(`sandbox escalation to "${mode}" is not strictly wider than this call's current "${effectiveMode}" mode`)
+  }
+  if (approval.approver === undefined) {
+    throw new Error(`sandbox escalation to "${mode}" requires approval, but no approval service is composed`)
+  }
+  if (approval.agent === undefined) {
+    throw new Error(`sandbox escalation to "${mode}" requires approval, but the call has no agent to route it through`)
+  }
+  // Self-contained for the audit trail: approval/asked stores this reason,
+  // and the target mode is part of the grant's identity.
+  const outcome = await approval.approver.request({
+    agent: approval.agent,
+    toolName: approval.toolName,
+    callId: approval.callId,
+    reason: `escalate sandbox to ${mode}: ${justification}`,
+    displayReason: {
+      en: `Allow this operation with ${mode} permissions: ${justification}`,
+      zh: `允许本次操作使用 ${mode} 权限：${justification}`,
+    },
+    ...approval.signal ? { signal: approval.signal } : {},
+  })
+  switch (outcome) {
+    // The schema enum already pinned `mode` to the closed target vocabulary;
+    // the check above proved it is strictly wider.
+    case 'allowed-once': return mode as SandboxMode
+    case 'rejected': throw new Error(`the user rejected escalating this ${subject} to "${mode}"; it stays denied, so stop and explain instead of working around it`)
+    case 'cancelled': throw new Error(`approval for escalating to "${mode}" was cancelled`)
+    case 'unavailable': throw new Error(`sandbox escalation to "${mode}" requires approval, but no approval channel is available`)
+    default: return assertNever(outcome, 'EscalationOutcome')
+  }
+}</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row"><div class="row-text"><h3>bash：超时转后台而不是杀掉，省略的字段运行时再查一次</h3>
+<p>前台 bash 命令本身就是一个 job，工具只是在等它。超时到了，命令转成后台 job 继续跑，而不是被杀掉：已经做了的工作不会丢，模型手里始终有 job id，可以用 <code>job_output</code> 取结果、<code>job_kill</code> 停掉。job 注册被拒绝时（达到上限等），才退回到“超时即杀”的老路，并记一条 warn。</p>
+<p>另一个细节体现了 <code>packages/AGENTS.md:14</code> 的规则 “Enforce a decision in the operation that makes it”：部署关掉后台运行时，schema 里已经省略了 <code>run_in_background</code>，但执行时还要再检查一次，因为调用方仍可能传入未声明的键。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/shell/tool-bash/src/index.ts:379-384">仓库原文 · packages/shell/tool-bash/src/index.ts:379-384</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">        timeoutMs: {
+          type: 'number',
+          description: promote
+            ? 'Timeout in milliseconds. The executor applies its configured default and cap; on expiry the command moves to the background as a job instead of being killed.'
+            : 'Timeout in milliseconds. The executor applies its configured default and cap, and kills the command on expiry.',
+        },</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure>
+<figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/shell/tool-bash/src/index.ts:497-529">仓库原文 · packages/shell/tool-bash/src/index.ts:497-529</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">        if (args.run_in_background === true) {
+          // Undeclared keys are allowed, so schema omission also needs enforcement.
+          if (!backgroundEnabled) {
+            throw new Error('run_in_background is disabled for this deployment (enableRunInBackground: false)')
+          }
+          if (jobs === undefined) {
+            throw new Error('background jobs unavailable: load @deepseek-ai/dsh-jobs and @deepseek-ai/dsh-tool-jobs')
+          }
+          // The caller owns cancellation until ctx.jobs commits detached ownership.
+          if (exec.signal.aborted) throw toolAborted()
+          const spec = ctx.shell.resolve({ ...request, onExpiry: 'none' })
+          return { kind: 'background' as const, jobId: startJob(jobs, args, exec, spec).id, cwd: spec.workdir }
+        }
+        // A foreground call is a job the tool waits on, so the command is
+        // visible and killable from the moment it starts and outlives the wait
+        // when the timeout passes. Admission refused at the start (the owner's
+        // job limit, no controller) runs the command under the deadline kill
+        // instead, exactly as a composition without a registry does.
+        if (jobs !== undefined &amp;&amp; promote) {
+          const spec = ctx.shell.resolve({ ...request, onExpiry: 'none' })
+          let attached: StartedJob | undefined
+          try {
+            attached = startJob(jobs, args, exec, spec)
+          } catch (error) {
+            ctx.logger.warn(`bash: job registration refused, running in the foreground with the timeout kill instead: ${String(error)}`)
+          }
+          if (attached !== undefined) return waitOnJob(jobs, attached, exec, spec)
+        }
+        const spec = ctx.shell.resolve({ ...request, signal: exec.signal })
+        const foreground = await ctx.shell.execute(spec)
+        const result = await foreground.result()
+        if (result.aborted) throw toolAborted()
+        return { kind: 'foreground' as const, ...canonicalBashResult(result, spec.workdir) }</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row"><div class="row-text"><h3>沙箱找不到后端就失败；fs 栅栏自认不是安全边界</h3>
+<p>本地沙箱按平台选 runner 链：Linux 先试 bwrap 再试 Landlock，macOS 用 Seatbelt，Windows 用受限 token 加 ACL。文件头写明：没有可用的隔离时 fail closed，绝不退回到原始 argv 直接执行。沙箱只管文件写入，不限制网络：bwrap 共享网络命名空间，Seatbelt 用 <code>allow default</code>。<code>web_fetch</code> 反而有严格的 SSRF 防护和 DNS 钉扎。</p>
+<p>fs 栅栏的注释是一段很好的威胁建模示范：它是受信代码对模型控制的路径做的策略检查，先规范化再判断包含关系；“This is containment, not a security boundary”，对不受信<strong>代码</strong>的内核级隔离仍然是 <code>ctx.shell</code> 的职责；残留的 TOCTOU 被收窄并在这个威胁模型下接受。</p>
+<p>另外，每个子进程启动前都会剥掉名字匹配 <code>/KEY|PASSWORD|SECRET|TOKEN/i</code> 的环境变量（<code>packages/subprocess/subprocess/src/index.ts:47</code>）。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/sandbox/sandbox-local/src/index.ts:1-6">仓库原文 · packages/sandbox/sandbox-local/src/index.ts:1-6</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">/**
+ * Local sandbox backend. It selects the platform runner chain (Linux bwrap then
+ * Landlock; macOS Seatbelt; Windows the ACL restricted-token runner), functionally probes
+ * competing candidates once, and reports each wrap's enforcement and stderr
+ * classification facts. Missing or unusable confinement fails closed rather
+ * than returning the original argv.</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure>
+<figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/fs/fs-sandbox/src/index.ts:1-24">仓库原文 · packages/fs/fs-sandbox/src/index.ts:1-24</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">/**
+ * `SandboxedFileSystem`: the sandbox-enforcing implementation of the
+ * `@deepseek-ai/dsh-fs` Service Definition. It extends `LocalFileSystem` so all
+ * text-storage mechanics — resolve, stat, read/stream, list, the atomic
+ * write and the read-match-write edit critical section — are the local
+ * implementation's, verbatim; this package adds only the per-call POLICY fence
+ * on the two mutations. Reads pass through untouched: every mode permits
+ * reading.
+ *
+ * The fence is a policy check in TRUSTED code over a MODEL-CONTROLLED path,
+ * NOT a kernel boundary — the operations are the seam's own (open, rename),
+ * and only the target path is untrusted, so canonicalize-then-contain is the
+ * complete answer to this surface. This is containment, not a security
+ * boundary; kernel-grade isolation of untrusted CODE stays `ctx.shell`'s job
+ * (`@deepseek-ai/dsh-bash-sandbox`). The residual
+ * TOCTOU (an ancestor symlink swapped between the containment re-check and the
+ * syscall) is narrowed by re-canonicalizing immediately before delegating and
+ * is accepted for this threat model.
+ *
+ * Per-call policy: `read-only` denies every mutation; `workspace-write` allows
+ * a mutation only when the target canonicalizes under the policy's workspace
+ * root or a platform temp area from the shared `writableRoots` policy;
+ * `danger-full-access` delegates unfenced. A denial throws the structured
+ * `FS_SANDBOX_DENIED`.</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row row-only-text"><div class="row-text"><h3>阅读清单</h3></div><div class="row-media"></div></div>
+<div class="row-wide"><table>
+  <thead><tr><th>顺序</th><th>文件与行号</th><th>读什么</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td><code>docs/tool-execution-pipeline.md</code>（65 行），<code>packages/core/tools/src/index.ts:224-299,410-436,1133-1160,1499-1600,1840-1868</code></td><td><code>ToolDefinition</code>（<code>timeoutMs</code> 绝不发给模型）、<code>deferContext</code>/<code>concludeTurn</code>、<code>prepareExecution</code>、“已启动的工具体必须等到静止”</td></tr>
+    <tr><td>2</td><td><code>docs/tool-catalog.md:8,16-49</code></td><td>目录由启动后的插件生成，完整性守卫保证没有工具漏掉文档</td></tr>
+    <tr><td>3</td><td><code>docs/subsystems/sandbox.md:9-200</code>，<code>packages/sandbox/sandbox/src/index.ts</code></td><td>模式只管文件效果、不管网络；策略按调用携带；<code>ConfinedArgv</code></td></tr>
+    <tr><td>4</td><td><code>packages/sandbox/sandbox/src/escalation.ts:28-89,171-208</code></td><td>完整的升级协议，以及给模型看的拒绝标记和提示文案</td></tr>
+    <tr><td>5</td><td><code>docs/subsystems/approval.md:19-85</code>，<code>packages/interaction/user-approval/src/index.ts:55-72</code></td><td><code>ask</code>/<code>never</code>；封闭的四种结果；<code>never</code> 在 waterfall 之前执行，后注册的 answerer 无法绕过</td></tr>
+    <tr><td>6</td><td><code>packages/bundle/base/cordis.patch.yml:235-294</code></td><td>默认产品怎样组装这些部件</td></tr>
+    <tr><td>7</td><td><code>packages/shell/tool-bash/src/index.ts:202-555</code>（重点 <code>207-249,379-399,477-529</code>）</td><td>升级字段、以 job 承载的前台命令、超时转后台、运行时重查省略的字段</td></tr>
+    <tr><td>8</td><td><code>docs/subsystems/shell.md</code>，<code>packages/shell/bash-sandbox/src/index.ts:92-128,163-167</code>，<code>packages/shell/bash-local/src/index.ts:35-38,102-106</code></td><td>结果中各项事实分开报告；先判 runner 失败，再判是否被拒绝；默认上限</td></tr>
+    <tr><td>9</td><td><code>packages/sandbox/sandbox-local/src/index.ts</code>（583 行），<code>src/profiles.ts:16-58</code></td><td>平台 runner 链、功能探测、没有可用后端就失败</td></tr>
+    <tr><td>10</td><td><code>native/system/docs/cli-contract.md:7-45</code>，与 <code>docs/postmortem/0004-landlock-partial-notice-misclassified-child-failures.md:7-70</code> 一起读</td><td>原生边界的约定，以及它在实践中怎样出错</td></tr>
+    <tr><td>11</td><td><code>packages/fs/fs-sandbox/src/index.ts:1-25,118-141</code>，<code>packages/fs/fs-observation-policy/src/index.ts:28-122</code>，<code>packages/fs/fs-local/src/fsio.ts:601-649</code></td><td>containment；先读后改加 CAS；原子写入</td></tr>
+    <tr><td>12</td><td><code>packages/subprocess/subprocess/src/index.ts:40-80</code>，<code>packages/terminal/terminal-bash/src/session.ts:549-596</code>，<code>src/index.ts:36-60</code></td><td>凭据清洗；PTY 就绪判断（OSC 133;D 标记加 <code>/proc</code> 探测）；模式变更栅栏</td></tr>
+    <tr><td>13</td><td><code>packages/schedule/schedule/src/runtime.ts</code>（166 行），<code>packages/experimental/webhook/src/session.ts:107-155</code></td><td>无人值守就是“普通会话加一个持久触发器”</td></tr>
+  </tbody>
+</table></div>
+<div class="row row-only-text"><div class="row-text"><h3>动手练习</h3></div><div class="row-media"></div></div>
+<div class="row-wide"><table>
+  <thead><tr><th>练习</th><th>做法</th><th>观察什么</th></tr></thead>
+  <tbody>
+    <tr><td>1. 两旋钮矩阵</td><td>画 3 种模式 × 2 种策略的矩阵，标出 <code>cordis.patch.yml:259-271</code> 里三个 preset 占了哪几格</td><td>哪些组合没被 preset 覆盖，<code>custom</code> 怎样推导</td></tr>
+    <tr><td>2. 走一遍升级流程</td><td>默认 workspace-write 下让模型往 cwd 之外写文件，审批时拒绝</td><td><code>[sandbox: file access denied under &lt;mode&gt; mode]</code> → 升级提示 → 审批 → 拒绝后模型停下来解释</td></tr>
+    <tr><td>3. <code>never</code> 的语义</td><td>设 <code>DSH_PERMISSION_MODE=danger-full-access</code> 后再尝试升级</td><td><code>approval/policy</code> 为 <code>never</code>，升级被确定性拒绝</td></tr>
+    <tr><td>4. 分支表</td><td>读 <code>approveEscalation</code>，列出所有分支</td><td>哪些不需要审批，哪些抛错，哪些去问人</td></tr>
+    <tr><td>5. 拦截插件</td><td>写一个 <code>tools/pre-execute</code> 插件，拒绝含 <code>rm -rf</code> 的 <code>bash</code> 调用</td><td>结果走 <code>Error:</code> 路径（<code>packages/core/tools/src/index.ts:1525-1535</code>）</td></tr>
+    <tr><td>6. 复现 PM-0004</td><td>写一个假 runner：先打印 <code>landlock-run: partial enforcement…</code> 再 <code>exit 1</code>；然后读 <code>packages/shell/bash-sandbox/tests/partial-landlock.spec.ts</code></td><td>为什么按前缀匹配会误判，<code>RunnerFailureRule</code> 怎样修好它</td></tr>
+    <tr><td>7. 先读后改</td><td>不先读文件就让工具去 edit；再让两个写者竞争同一个文件</td><td><code>FS_NOT_OBSERVED</code>；CAS 冲突</td></tr>
+    <tr><td>8. 环境清洗与 PTY</td><td><code>export FOO_TOKEN=x</code> 后启动 dsh，在 bash 里 <code>env | grep TOKEN</code>；在启用 <code>terminal_*</code> 的会话里分别跑 <code>python3 -c 'input()'</code> 和 <code>sleep 10</code></td><td>变量被清洗掉；<code>waitReason</code> 分别为 <code>stdin_read</code>、<code>inferred_idle</code>/<code>timeout</code></td></tr>
+  </tbody>
+</table></div>
+<div class="row row-only-text"><div class="row-text"><h3>自测题</h3></div><div class="row-media"></div></div>
+<div class="row-wide"><table>
+  <thead><tr><th>问题</th><th>答案线索</th></tr></thead>
+  <tbody>
+    <tr><td>为什么普通命令不逐条审批？</td><td>避免审批疲劳；审批只留给一次性、严格更宽的升级（<code>escalation.ts:28-41</code>）</td></tr>
+    <tr><td><code>never</code> 为什么表示“拒绝”，而不是“自动允许”？</td><td><code>docs/subsystems/approval.md:27-45</code>：完全放开由沙箱模式表达</td></tr>
+    <tr><td>bash 超时后为什么转成后台 job，而不是直接杀掉？</td><td><code>tool-bash/src/index.ts:379-384,508-524</code>：不丢已做的工作，模型手里始终有 job id</td></tr>
+    <tr><td>schema 里已经省略了某个字段，为什么 execute 时还要再检查一次？</td><td><code>tool-bash/src/index.ts:497-501</code>；<code>packages/AGENTS.md:14</code></td></tr>
+    <tr><td><code>working_directory</code> 改了 cwd，为什么沙箱根不跟着变？</td><td><code>docs/subsystems/working-directory.md:5-13</code>；<code>docs/subsystems/sandbox.md:43-47</code>：“我在哪”和“我能碰什么”是两回事</td></tr>
+    <tr><td>沙箱为什么设计成“包装 argv”？</td><td><code>docs/subsystems/sandbox.md:112-150</code>：能和 SSH、PTY 组合，也方便用假 runner 测试</td></tr>
+    <tr><td>runner 失败和沙箱拒绝为什么必须分开判断？</td><td><code>docs/postmortem/0004-…md:50-55</code>：“a shared prefix is not a protocol”</td></tr>
+    <tr><td>schedule 为什么只补最近一次错过的触发？webhook 为什么不重试？</td><td><code>docs/subsystems/schedule.md:142-148</code>；<code>docs/subsystems/webhook.md:21-25</code>：不重放可能已经执行过的动作</td></tr>
+  </tbody>
+</table></div>
+</section>
+<section class="sec"><h2>第 5 周：前端只是组合，测试把 agent 当确定性程序</h2>
+<div class="row row-only-text"><div class="row-text"><p>这一周理解两件事。第一，所有“前端”都只是 profile：headless、SDK、ACP、Web 共用 <code>dsh-base</code>，只在最后一层 app bundle 上不同，而且没有任何协议会推送日志里不存在的内容。第二，dsh 的测试哲学：优先用真实实现而不是 mock；验证外部世界，而不是 agent 的自述；走真实入口路径；行覆盖率是必要条件，但永远不是充分条件。</p>
+<p>四篇 postmortem 讲的是同一件事：<strong>测试证明的东西，不一定是产品实际交付的样子。</strong></p></div><div class="row-media"></div></div>
+<div class="row"><div class="row-text"><h3>SDK 就是一个 bundle：stdout 只属于 JSON-RPC</h3>
+<p>SDK 应用对 base 只做了很少的事：关掉用 LLM 生成会话标题的插件，插入 <code>sdk-app-startup</code> 和 <code>sdk-jsonrpc-server</code> 两行。文件第一行就是它唯一的约定：“Stdout belongs exclusively to JSON-RPC”。</p>
+<p>协议本身很小：6 个请求、4 种通知，以 NDJSON 走 stdio。<code>session/prompt</code> 只返回一个持久的入队回执 <code>messageId</code>；之后的一切都通过 <code>session.event</code> 通知推送，而通知里装的就是会话日志的事件信封。TypeScript 客户端和 Python SDK 都是启动 <code>dsh --profile sdk</code> 子进程。SDK 不需要自己的事件模型，因为日志就是事件模型（<code>AGENTS.md:157</code> “Both SDKs project the loop”）。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/bundle/sdk-app/cordis.patch.yml:1-16">仓库原文 · packages/bundle/sdk-app/cordis.patch.yml:1-16</span><span class="panel-lang">YAML</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-yaml"># The SDK application over dsh-base. Stdout belongs exclusively to JSON-RPC.
+
+- id: session-title-llm
+  disabled: true
+
+- insert:
+    - id: sdk-app-startup
+      name: '@deepseek-ai/dsh-sdk-app'
+      config:
+        profile: sdk
+
+    - id: sdk-jsonrpc-server
+      name: '@deepseek-ai/dsh-sdk-jsonrpc-server'
+      inject: [sdkAppStartup, loader]
+      config:
+        maxTokensAsSuccess: !!js "process.env.DSH_MAX_TOKENS_AS_SUCCESS === undefined ? true : JSON.parse(process.env.DSH_MAX_TOKENS_AS_SUCCESS)"</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure>
+<figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/sdk/protocol/src/types.ts:35-59">仓库原文 · packages/sdk/protocol/src/types.ts:35-59</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">/** One user turn on one SDK session. */
+export interface SessionPromptParams {
+  /** The SDK-side session id; an unknown id lazily creates the agent+session pair. */
+  sessionId: string
+  /** The prompt content blocks, sent verbatim as the user message. */
+  contentBlocks: SdkPromptContentBlock[]
+}
+
+/** Inline raster input admitted into the runtime's durable attachment store. */
+export interface SdkEncodedImageBlock {
+  type: 'image'
+  /** Canonical base64-encoded raster bytes. */
+  data: string
+  /** Declared raster MIME type, verified during admission. */
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'
+}
+
+/** SDK prompt input: ordinary durable blocks plus inline images awaiting admission. */
+export type SdkPromptContentBlock = ContentBlock | SdkEncodedImageBlock
+
+/** Durable enqueue receipt for one prompt. */
+export interface SessionPromptResult {
+  /** Identity of the queued user message. */
+  messageId: string
+}</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row"><div class="row-text"><h3>录制会话快照：换掉 adapter，其余都是真的</h3>
+<p>快照测试的核心是一个补丁：<code>cordis.snapshot.yml</code> 关掉真实的 DeepSeek adapter，插入 <code>dsh-llm-replay</code>，从提交进仓库的 JSONL 回放模型输出。被测进程仍然通过 <code>dsh</code> CLI 和真实 profile 启动，<code>snapshots/AGENTS.md</code> 明确禁止为测试另开入口。</p>
+<p>一个场景目录里放着多份期望输出：会话日志本身、SDK 通知流、系统提示词（<code>system-prompt.expected.md</code>）、工具 schema（<code>tool-schemas.expected.json</code>）、结果和改动后的工作区。系统提示词和工具 schema 在日志里被替换成 <code>{{system}}</code>、<code>{{tools}}</code> 令牌，各自有一份可读的 sidecar，所以 prompt 一漂移，PR 里就能看到 diff。最后一句规则尤其值得记住：“Model prose and tool-result text do not prove the external effect”，外部效果要用 <code>workspace.expected/</code> 单独验证。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · snapshots/sdk/text-turn/cordis.snapshot.yml">仓库原文 · snapshots/sdk/text-turn/cordis.snapshot.yml</span><span class="panel-lang">YAML</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-yaml"># Keyless TypeScript SDK replay patch over the live profile patch.
+
+- id: llm-deepseek
+  name: '@deepseek-ai/dsh-llm-deepseek-api-key'
+  disabled: true
+
+- insert:
+    - id: llm-replay
+      name: '@deepseek-ai/dsh-llm-replay'
+      config:
+        providers:
+          - id: deepseek-official
+            name: DeepSeek
+            models:
+              - id: deepseek-v4-flash</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure>
+<figure class="panel panel-prompt"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · ls snapshots/sdk/text-turn/">仓库原文 · ls snapshots/sdk/text-turn/</span><span class="panel-lang">Message</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code>cordis.snapshot.yml
+cordis.yml
+feedback-producer.mjs
+notifications.expected.jsonl
+result.expected.json
+session.v2.jsonl
+session.v3.jsonl
+session.v4.jsonl
+snapshot.yml
+system-prompt.expected.md
+tool-schemas.expected.json</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row row-only-text"><div class="row-text"><h3>四篇 postmortem：测试没覆盖到实际交付的东西</h3></div><div class="row-media"></div></div>
+<div class="row-wide"><table>
+  <thead><tr><th>#</th><th>根因</th><th>为什么漏过了</th></tr></thead>
+  <tbody>
+    <tr><td>0001</td><td>多余的 <code>export default</code> 让插件 Loader 丢掉了插件的服务声明（<code>inject</code>）</td><td>178 个绿色单测、100% 行覆盖，但测试用 <code>ctx.plugin()</code> 手工挂载，绕过了 Loader；本地还有过期的 <code>lib/</code></td></tr>
+    <tr><td>0002</td><td>一个不在求值位置的 <code>!!js</code> 表达式让文件系统工具被永久禁用</td><td>快照 refresh 把坏掉的输出当成了期望值；后来加了守卫，拒绝 <code>UNKNOWN_TOOL</code></td></tr>
+    <tr><td>0003</td><td>agent 验证的是一个替身服务器，而不是用户正在用的 GUI</td><td>当前 GUI 的 URL 和运行模式对模型不可见</td></tr>
+    <tr><td>0004</td><td>无害的 Landlock 提示加一次正常的非零退出，被报告成沙箱失败</td><td>按共同的文本前缀分类失败：“a shared prefix is not a protocol”</td></tr>
+  </tbody>
+</table></div>
+<div class="row row-only-text"><div class="row-text"><h3>阅读清单</h3></div><div class="row-media"></div></div>
+<div class="row-wide"><table>
+  <thead><tr><th>顺序</th><th>文件与行号</th><th>读什么</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td><code>apps/cli/README.md:5-46</code>，<code>apps/cli/reference/README.md:11,30,53,137</code></td><td>唯一的启动器；补丁分层优先级；<code>!!js</code> 读命令行参数时被整行替换覆盖的陷阱；凭据解析顺序</td></tr>
+    <tr><td>2</td><td><code>apps/cli/composition.md:1-120</code></td><td>生成出来的 base 树（约 60 行）</td></tr>
+    <tr><td>3</td><td><code>packages/sdk/protocol/src/types.ts:15-146</code> → <code>transport.ts:1-60</code> → <code>packages/sdk/server/src/server.ts:154-188,324-350</code> → <code>packages/sdk/client/src/api.ts:195-243</code>，<code>launch.ts:128-150</code></td><td>SDK 的完整闭环：6 个请求，通知直接转发 <code>SessionEvent</code> 信封</td></tr>
+    <tr><td>4</td><td><code>packages/bundle/sdk-app/cordis.patch.yml:1-18</code>，<code>packages/bundle/headless/src/json-stream.ts:1-19</code></td><td>stdout 只属于 JSON-RPC；<code>--json</code> 只从已提交的 <code>assistant/message</code> 投影</td></tr>
+    <tr><td>5</td><td><code>.agents/notes/implemented/simplification/2026-07-23-acp-automation-only-protocol.md:11-57</code>，<code>packages/acp/acp/src/index.ts:1-10,160-193</code>，<code>src/updates.ts:1-36</code></td><td>ACP 为什么砍成只做自动化，以及被否决的方案</td></tr>
+    <tr><td>6</td><td><code>docs/api-gateway.md:9-163</code>，<code>packages/client/connection/README.md:39-56</code></td><td><code>@Remote</code> 生成的类型化 RPC；会话事件流不是 Remote 方法；token 换 cookie，再加 Host/Origin 检查</td></tr>
+    <tr><td>7</td><td><code>docs/testing.md:9-55</code></td><td>测试分层和原则</td></tr>
+    <tr><td>8</td><td><code>snapshots/AGENTS.md:3-15</code>，<code>snapshots/sdk/text-turn/</code>（全部文件），<code>snapshots/sdk/sdk.snapshot.ts:1-9</code></td><td>录制会话快照</td></tr>
+    <tr><td>9</td><td><code>packages/test-support/llm-replay/README.md</code>，<code>llm-mock-server/README.md</code>，<code>session-snapshot/README.md</code>，<code>agent-loop-testkit/README.md</code></td><td>测试支撑包</td></tr>
+    <tr><td>10</td><td><code>docs/postmortem/0001-acp-default-export-drops-inject.md</code>，然后 0002 到 0004</td><td>每篇都有“为什么所有安全网都漏掉了”和对应的守卫措施</td></tr>
+    <tr><td>11</td><td><code>benchmarks/AGENTS.md:3-18</code>，<code>.agents/notes/README.md:9-45</code></td><td>性能预算写成源码常量，不允许环境变量覆盖；Agent Notes 的生命周期</td></tr>
+    <tr><td>12</td><td><code>packages/core/agent-loop/tests/contract-regressions.spec.ts</code></td><td>“永久合约回归测试”该怎么写</td></tr>
+  </tbody>
+</table></div>
+<div class="row row-only-text"><div class="row-text"><h3>动手练习</h3>
+<p>下面的最小命令集是根据仓库配置推断的，<strong>没有实际跑过</strong>：<code>pnpm install</code>；<code>pnpm run test:docs</code>（不需要构建，见 <code>AGENTS.md:99</code>）；<code>pnpm exec vitest run packages/sdk/protocol</code>；<code>pnpm run test:snapshot -t text-turn</code>（默认 replay 模式，不需要 key）；有 key 时再跑 <code>pnpm dsh --profile headless "task"</code>。</p></div><div class="row-media"></div></div>
+<div class="row-wide"><table>
+  <thead><tr><th>练习</th><th>做法</th><th>观察什么</th></tr></thead>
+  <tbody>
+    <tr><td>1. 手写 JSON-RPC 客户端</td><td>用约 30 行代码 <code>spawn('dsh',['--profile','sdk'])</code>，依次发 <code>initialize</code> 和 <code>session/prompt</code>；用 <code>pnpm run mock:llm</code> 或 llm-replay 补丁避免消耗 key</td><td>通知流；<code>session.event</code> 带的就是完整的日志信封</td></tr>
+    <tr><td>2. 两份文件对读</td><td>把 <code>snapshots/sdk/text-turn/notifications.expected.jsonl</code> 和同目录的 <code>session.v4.jsonl</code> 并排读</td><td>SDK 通知等于日志事件加上 seq 和时间</td></tr>
+    <tr><td>3. 让快照 diff 出来</td><td>在一个 SDK 场景里改一句工具描述，然后跑 <code>test:snapshot</code></td><td><code>tool-schemas.expected.json</code> 出现 diff：模型可见的部分本身就是回归测试对象</td></tr>
+    <tr><td>4. 复现 PM-0001</td><td>给一个玩具插件加 <code>export default apply</code>，分别用 <code>ctx.plugin()</code> 和 Loader 加载</td><td>Loader 的 <code>unwrapExports</code> 优先取 <code>.default</code>，<code>inject</code> 就丢了</td></tr>
+    <tr><td>5. 信任分层</td><td><code>dsh web --no-open</code> 之后，不带 cookie 去 curl <code>/api/...</code>，再带一个伪造的 <code>Origin</code></td><td>分别得到 401 和 403</td></tr>
+    <tr><td>6. 从规则找到门禁</td><td>从 <code>AGENTS.md</code> 挑一条规则（例如不新增 <code>as unknown</code>，<code>:143</code>），找到执行它的 <code>verify-*</code> 脚本和对应的 spec</td><td>规则怎样变成机器能检查的东西</td></tr>
+  </tbody>
+</table></div>
+<div class="row row-only-text"><div class="row-text"><h3>自测题</h3></div><div class="row-media"></div></div>
+<div class="row-wide"><table>
+  <thead><tr><th>问题</th><th>答案线索</th></tr></thead>
+  <tbody>
+    <tr><td><code>HarnessSession.run</code> 为什么丢掉自己 messageId 的 inbox 回执之前的所有通知？</td><td><code>packages/sdk/client/src/api.ts:195-243</code></td></tr>
+    <tr><td>SDK 为什么不定义自己的事件模型？</td><td><code>AGENTS.md:157</code> “Both SDKs project the loop”；<code>types.ts:89-136</code></td></tr>
+    <tr><td>ACP 为什么要砍到只剩自动化？</td><td>ACP 笔记 <code>:11-13</code>：早先的 bridge 已经长成了 “second interactive product UI”</td></tr>
+    <tr><td>快照为什么把系统 prompt 和工具 schema 也当作期望输出？</td><td><code>snapshots/AGENTS.md:11</code>：prompt 一漂移，PR 里就能看到 diff</td></tr>
+    <tr><td>PM-0001 有 178 个绿色单测、100% 行覆盖，为什么还是没发现问题？</td><td><code>docs/postmortem/0001-…md:13,89-98</code>：手工挂载绕过了 Loader，本地还有过期的 <code>lib/</code></td></tr>
+    <tr><td>为什么说“快照 refresh 是在生产 fixture，不是在做正确性审查”？</td><td><code>docs/postmortem/0002-…md:43-47</code></td></tr>
+    <tr><td>benchmark 预算为什么不允许用环境变量覆盖？</td><td><code>benchmarks/AGENTS.md:3-18</code></td></tr>
+  </tbody>
+</table></div>
+</section>
+<section class="sec"><h2>结业项目：替换一个 seam，再追穿一份快照</h2>
+<div class="row row-only-text"><div class="row-text"><p>结业项目有两部分，最好都做。<strong>A 检验你能不能按 dsh 的方式扩展它，B 检验你能不能按 dsh 的方式读懂它。</strong></p></div><div class="row-media"></div></div>
+<div class="row"><div class="row-text"><h3>A：用插件替换重试策略，不改 loop 一行</h3>
+<p>先写一份 <code>--patch</code>：把 base 里的 <code>llm-retry</code> 行（<code>packages/bundle/base/cordis.patch.yml:94</code>）设为 <code>disabled: true</code>，再插入你自己的行。插件监听 <code>agent/request-error</code>（签名在 <code>packages/core/agent/src/runtime-types.ts:353</code>），只对 <code>RATE_LIMIT</code> 返回 <code>{ kind: 'retry' }</code>，其他情况调 <code>next()</code> 往下传。</p>
+<p>要遵守第 1 条精髓：重试之前先往日志里写一个事件，计数器做成从日志折叠出来的 projection，不用内存变量。右边的代码是按 <code>llm-retry</code> 的结构写的骨架，只用于说明思路，没有运行过；事件类型声明、<code>stateSchema</code> 和等待逻辑要照 <code>packages/llm/llm-retry/src/index.ts:108-192</code> 补全。</p>
+<p>验收标准全部取自仓库自己的规则：通过 HMR 安全测试，卸载时所有注册都被撤销（<code>packages/AGENTS.md:17</code>）；有一个经 Loader 启动的真实组合测试，而不是 <code>ctx.plugin()</code> 手工挂载（<code>packages/AGENTS.md:7</code>、<code>docs/testing.md:39-41</code>）；模块里没有 <code>export default apply</code>（PM-0001）；用 <code>llm-mock-server</code> 返回 429，能在 JSONL 里看到你的事件；最后录一个无 key 的快照场景。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="示意（未运行）· my.patch.yml">示意（未运行）· my.patch.yml</span><span class="panel-lang">YAML</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-yaml">- id: llm-retry
+  disabled: true
+
+- insert:
+    - id: my-rate-limit-retry
+      name: 'my-rate-limit-retry'</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure>
+<figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="示意（未运行）· my-rate-limit-retry/src/index.ts">示意（未运行）· my-rate-limit-retry/src/index.ts</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">import type { Context } from '@deepseek-ai/cordis'
+import type { RequestErrorAction } from '@deepseek-ai/dsh-agent'
+
+export const name = 'my-rate-limit-retry'
+export const inject = ['agents', 'sessionProjections']
+
+const MAX_RETRIES = 3
+
+// 不要写 export default（PM-0001）
+export function apply(ctx: Context): void {
+  // 计数器从日志折叠出来：step/start、turn/end 清零
+  ctx.sessionProjections.register({
+    key: 'myRateLimitRetry',
+    stateVersion: 1,
+    stateSchema: countSchema,          // countSchema、delay 需自行定义，照 llm-retry 用 zod 声明
+    init: () =&gt; 0,
+    apply: (count, event) =&gt;
+      event.type === 'step/start' || event.type === 'turn/end' ? 0
+        : event.type === 'my-retry/scheduled' ? count + 1
+          : count,
+  })
+
+  // ctx.on 返回的注册在插件卸载时自动撤销（HMR 安全）
+  ctx.on('agent/request-error', async (payload, next): Promise&lt;RequestErrorAction&gt; =&gt; {
+    const { agent, turn, step, failure, signal } = payload
+    if (failure.code !== 'RATE_LIMIT') return next()
+    const count = ctx.sessionProjections.stateOf(agent.session, 'myRateLimitRetry') as number
+    if (count &gt;= MAX_RETRIES) return next()
+    // 先写日志，再等待，再请求重试
+    agent.session.append('my-retry/scheduled', { turn, step, retry: count + 1 })
+    await delay(failure.providerRetryAfterMs ?? 1000, signal)
+    if (signal.aborted) return
+    return { kind: 'retry' }
+  })
+}</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row row-only-text"><div class="row-text"><p>想挑战更难的，可以改做一个 <code>tools/pre-execute</code> 策略插件，实现 core 里没有的“命令白名单”：<code>git status</code> 直接放行，其余交给原管线。core 里没有 glob 风格的命令 allow/deny 列表，这类策略目前只存在于外部 hook 桥接里。</p></div><div class="row-media"></div></div>
+<div class="row"><div class="row-text"><h3>B：把一份录制快照从 JSONL 追到代码</h3>
+<p>先选 <code>snapshots/sdk/text-turn/</code>，它的期望文件最全；熟练之后换成带工具调用的 <code>snapshots/sdk/ptc-turn/</code>。对 <code>session.v4.jsonl</code> 的每一行写四个注释：写出它的代码位置（<code>文件:行号</code>）；它的 <code>surfaceOp</code>；它被追加之后 <code>deriveMessages()</code> 推导出的请求变成了什么样；它有没有改变可缓存的前缀。</p>
+<p>然后对照 <code>notifications.expected.jsonl</code>，确认 SDK 通知与日志一一对应；在 text-turn 里再对照 <code>system-prompt.expected.md</code> 和 <code>tool-schemas.expected.json</code>。注意 <code>max-tokens-continue/</code> 只有 <code>session.vN.jsonl</code> 和 <code>snapshot.yml</code>，没有通知期望文件，只适合第 2 周的练习 2。</p>
+<p>最后做一次变异实验：改动一个 prompt section 的文本，用 replay 模式重跑，先预测哪些期望文件会 diff，再验证。交付物是注释过的 JSONL，加一页“这份日志证明了哪些不变量”，至少覆盖：每个 <code>turn/start</code> 都有对应的 <code>turn/end</code>；<code>tool/result</code> 引用了它对应调用的 seq；持久 append 先于流的 <code>end</code> 帧；系统提示词位于 node 0。<strong>不运行任何东西，就能准确预测一次改动会产生哪些事件和 diff，这是你真正学会 dsh 的标志。</strong></p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · snapshots/sdk/text-turn/session.v4.jsonl（每行截到 200 字符）">仓库原文 · snapshots/sdk/text-turn/session.v4.jsonl（每行截到 200 字符）</span><span class="panel-lang">jsonl</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-jsonl">{"type":"session","version":4,"id":"{{session:1}}","createdAt":1785097381464,"cwd":"{{cwd}}","isSeeded":false,"delegationDepth":0}
+{"type":"permission/preset","data":{"preset":"workspace-write"}}
+{"type":"sandbox/mode","data":{"mode":"workspace-write"}}
+{"type":"approval/policy","data":{"policy":"ask"}}
+{"type":"agent/inbox/spliced","data":{"target":"next-turn","start":0,"inserted":[{"content":[{"type":"text","text":"Reply with exactly: SDK snapshot OK"}],"source":{"kind":"user"},"role":"user","id":" …
+{"type":"turn/start","data":{"turn":1}}
+{"type":"agent/inbox/spliced","data":{"target":"next-turn","start":0,"removedCount":1,"inserted":[]}}
+{"type":"step/start","data":{"turn":1,"step":1}}
+{"type":"system/message","data":{"turn":1,"step":1,"message":{"role":"system","content":[{"type":"text","text":"{{system}}"}],"source":{"kind":"system-prompt"},"id":"{{message:2}}"}},"surfaceOp":"appe …
+{"type":"user/message","data":{"content":[{"type":"text","text":"Reply with exactly: SDK snapshot OK"}],"source":{"kind":"user"},"role":"user","id":"{{message:1}}"},"surfaceOp":"append"}
+{"type":"user/message","data":{"content":[{"type":"text","text":"Current runtime context. This snapshot supersedes earlier runtime-context snapshots.\n\nCurrent working directory: \"{{cwd}}\".\n\nCurr …
+{"type":"request/header","data":{"header":{"config":{"provider":"deepseek-official","model":"deepseek-v4-flash"},"tools":"{{tools}}"},"reason":"initial"}}
+{"type":"request/context","data":{"provider":"deepseek-official","model":"deepseek-v4-flash"}}
+{"type":"session/title","data":{"title":"Reply with exactly: SDK snapshot","messageSeqs":[8],"source":{"kind":"fallback"}}}
+{"type":"session-log-deepseek/delivery-accepted","data":{"sessionId":"{{session:1}}","sessionFormatVersion":4,"throughSeq":12}}
+{"type":"assistant/message","data":{"turn":1,"step":1,"message":{"role":"assistant","content":[{"type":"reasoning","text":"The user wants me to reply with exactly \"SDK snapshot OK\". Let me do that." …
+{"type":"step/end","data":{"turn":1,"step":1}}</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure>
+<figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · snapshots/sdk/text-turn/notifications.expected.jsonl:1-6（每行截到 200 字符）">仓库原文 · snapshots/sdk/text-turn/notifications.expected.jsonl:1-6（每行截到 200 字符）</span><span class="panel-lang">jsonl</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-jsonl">{"method":"session.event","params":{"sessionId":"{{session:1}}","event":{"type":"agent/inbox/spliced","seq":3,"time":0,"data":{"target":"next-turn","start":0,"inserted":[{"content":[{"type":"text","te …
+{"method":"session.status","params":{"sessionId":"{{session:1}}","status":"running"}}
+{"method":"session.event","params":{"sessionId":"{{session:1}}","event":{"type":"turn/start","seq":4,"time":0,"data":{"turn":1}}}}
+{"method":"session.event","params":{"sessionId":"{{session:1}}","event":{"type":"agent/inbox/spliced","seq":5,"time":0,"data":{"target":"next-turn","start":0,"removedCount":1,"inserted":[]}}}}
+{"method":"session.event","params":{"sessionId":"{{session:1}}","event":{"type":"step/start","seq":6,"time":0,"data":{"turn":1,"step":1}}}}
+{"method":"session.event","params":{"sessionId":"{{session:1}}","event":{"type":"system/message","seq":7,"time":0,"data":{"turn":1,"step":1,"message":{"role":"system","content":[{"type":"text","text": …</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+</section>
+<section class="sec"><h2>读的时候要留意：文档与代码对不上的地方</h2>
+<div class="row row-only-text"><div class="row-text"><p>下面这些地方，文档或注释和代码对不上。遇到时<strong>以代码为准</strong>；逐条弄清楚“为什么会对不上”，本身就是很好的练习。</p></div><div class="row-media"></div></div>
+<div class="row"><div class="row-text"><h3>一条注释和 adapter 代码说的不一样：<code>TokenUsage</code></h3>
+<p><code>TokenUsage</code> 的注释说，像 DeepSeek 这样把缓存命中折算进 <code>prompt_tokens</code> 的 provider，adapter 要把它减掉。但 dsh 的 DeepSeek adapter 走的是 Anthropic 兼容的 <code>/v1/messages</code>，usage 字段本来就是各自独立的 <code>input_tokens</code> / <code>cache_read_input_tokens</code> / <code>cache_creation_input_tokens</code>，直接一一映射，没有任何减法；<code>reasoning_content</code>、<code>prompt_cache_hit_tokens</code> 在这个 adapter 里根本不出现。</p>
+<p>熟悉 OpenAI 风格 DeepSeek API 的读者要校准预期：这里的 DeepSeek 是 Messages API 形态。</p></div><div class="row-media"><figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/llm/llm/src/types.ts:167-176">仓库原文 · packages/llm/llm/src/types.ts:167-176</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">/**
+ * Token accounting for one model call (cache fields are optional).
+ *
+ * Counts are DISJOINT: `inputTokens` is uncached input only; cached input is
+ * reported separately as `cacheReadTokens`/`cacheWriteTokens` (billed input =
+ * sum of the three). Adapters whose providers fold cache hits into a total
+ * prompt count (DeepSeek's `prompt_tokens`) subtract them out.
+ */
+export interface TokenUsage {
+  inputTokens: number</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure>
+<figure class="panel panel-code"><figcaption class="panel-head"><span class="panel-title" title="仓库原文 · packages/llm/llm-deepseek/src/translate.ts:34-43">仓库原文 · packages/llm/llm-deepseek/src/translate.ts:34-43</span><span class="panel-lang">TypeScript</span><button type="button" class="panel-btn" data-copy>复制</button></figcaption><div class="panel-body"><pre><code class="language-ts">function updateUsage(usage: TokenUsage, raw: unknown): void {
+  const fields = object(raw)
+  const keys = { input_tokens: 'inputTokens', output_tokens: 'outputTokens', cache_read_input_tokens: 'cacheReadTokens', cache_creation_input_tokens: 'cacheWriteTokens' } as const
+  for (const [wire, local] of Object.entries(keys)) {
+    const value = fields[wire]
+    if (value === undefined) continue
+    if (!Number.isSafeInteger(value) || (value as number) &lt; 0) return malformed(`invalid ${wire}`)
+    usage[local] = value as number
+  }
+}</code></pre></div><button type="button" class="panel-expand" data-expand hidden>展开全部</button></figure></div></div>
+<div class="row row-only-text"><div class="row-text"><h3>其余不一致与过时之处</h3></div><div class="row-media"></div></div>
+<div class="row-wide"><table>
+  <thead><tr><th>位置</th><th>文档或注释说的</th><th>代码或现状</th><th>值得学到什么</th></tr></thead>
+  <tbody>
+    <tr><td><code>.agents/notes/implemented/architecture/2026-09-02-system-prompt-as-surface-node.md</code>（“Ownership in the loop”）</td><td><code>preStep</code> 投影系统提示词；顺序是“commit <code>system/message</code> → commit <code>user/message</code>s → <code>agent/request</code> waterfall → <code>request/header</code>”</td><td><code>step()</code> 的每次尝试先调 <code>prepareRequest()</code>（跑 <code>agent/request</code> 和 <code>prepareCall</code>，<code>agent.ts:564-613</code>），然后才投影并提交 <code>system/message</code> 和用户消息（<code>agent.ts:410-441</code>）。投影依赖 <code>preparedCall.systemPromptUpdate</code>，所以必须先绑定路由</td><td>标着 implemented 的设计笔记也会落后于代码</td></tr>
+    <tr><td><code>docs/postmortem/0002-js-expression-disabled-filesystem-tools.md:9-19</code> 对比 <code>AGENTS.md:124</code></td><td>postmortem 说 <code>!!js</code> 只在 <code>config</code> 中求值，写在 <code>disabled</code> 上是一个恒为真值的对象</td><td>现在 <code>disabled</code> 也会求值：vendor 本地修改 #18 “Entry <code>disabled</code> interpolation”（<code>vendor/README.md:50</code>），base 里就有 <code>disabled: !!js "!ctx.get('profileContext')"</code></td><td>postmortem 是事故当时的快照；对照 vendor 修改日志能看出框架之后怎样演进</td></tr>
+    <tr><td><code>BENCHMARK.md:3</code></td><td>运行 “the <code>jsonrpc-agent</code> minimal variant”</td><td>现在叫 <code>sdk-minimal</code>，<code>docs/user</code> 和 <code>python/</code> 里都找不到 <code>jsonrpc-agent</code></td><td>引用已经过时</td></tr>
+    <tr><td><code>packages/sdk/server/src/server.ts:187</code>，<code>packages/acp/acp/src/index.ts:186</code></td><td>—</td><td><code>serverInfo.version</code> 和 <code>agentInfo.version</code> 都写死为 <code>'0.0.1'</code>，与包版本无关</td><td>是有意为之还是遗漏，没能确认</td></tr>
+    <tr><td><code>apps/cli/src/args.ts:10-11,92-99</code>，<code>apps/cli/README.md:28</code></td><td>帮助示例里有 <code>dsh --profile tui --resume &lt;id&gt;</code></td><td>本仓库没有 TUI，<code>apps/</code> 下只有 <code>cli</code>、<code>desktop</code>、<code>desktop-host</code>、<code>web</code></td><td>TUI 是外部安装的 profile</td></tr>
+    <tr><td><code>packages/webhook/</code></td><td>看名字会以为 webhook 代码在这里</td><td>空目录，真实代码在 <code>packages/experimental/webhook*</code></td><td>以目录内容为准，不能只看名字</td></tr>
+    <tr><td><code>benchmarks/conversation-fold</code>，<code>benchmarks/agent-continuation</code></td><td>名字像在测压缩和续写</td><td>前者测 Web 客户端把流式增量折叠成紧凑记录，后者是长历史性能测试</td><td>这里的 “fold” 指 UI 投影</td></tr>
+    <tr><td>关于 “checkpoint”</td><td>搜索结果里有不少 checkpoint</td><td>都是持久化 flush、<code>agent/turn-stopping</code> 检查点和 Auto review 的角色，<strong>没有文件编辑的撤销或回滚</strong></td><td>回滚交给 git 或用户，与 <code>SAFETY.md</code> “keep backups” 一致</td></tr>
+    <tr><td>安全模型的不对称</td><td>—</td><td>bash 沙箱不限制网络（<code>profiles.ts:16-58</code>），<code>web_fetch</code> 却有 SSRF 防护和 DNS 钉扎（<code>packages/web/web-fetch-http/src/network.ts:1-15</code>）</td><td>沙箱里的 <code>curl</code> 可以访问任何地址；<code>SAFETY.md:7,13</code> 明说没有经过安全审计</td></tr>
+    <tr><td>自认的局限</td><td>—</td><td>fs 栅栏自称 “containment, not a security boundary”；压缩默认值 0.8/0.16 “no corpus-backed guidance”；<code>CHARS_PER_TOKEN = 4</code> 会低估 CJK 文本（<code>packages/llm/token-meter/src/estimate.ts:13</code>）</td><td>这些是诚实写明的边界，别误当成保证</td></tr>
+    <tr><td>行号精度</td><td>—</td><td>少数行号是推算的，例如 <code>agent.ts</code> 中工具增量那段约在 <code>655-664</code>，<code>compaction-basic/src/index.ts</code> 的溢出路径约在 <code>190-250</code></td><td>打开文件后先 grep 函数名再定位</td></tr>
+  </tbody>
+</table></div>
+</section>
+<section class="sec"><h2>结语：最值得抄的是日志纪律，不是插件系统</h2>
+<div class="row row-only-text"><div class="row-text"><p>如果只能从 dsh 带走一样东西去造自己的 agent，最值得抄的不是插件系统，而是<strong>“请求从日志推导、绝不从内存拼装”这条纪律</strong>。插件化、per-agent scope、typert 这些机制都很精巧，但它们回答的是“怎样装卸功能”。日志纪律回答的问题更根本：怎样让压缩、分叉、恢复、回放、快照测试、SDK、UI 全都收敛到同一个机制上，同时让 DeepSeek 的前缀缓存自然命中。</p>
+<p>代价也写在代码里：事件类型多，顺序规则多，持久格式只能做相邻迁移，TS 要维护两个 program，框架要自己 vendor 和加固。这五周的计划，本质上是带你逐项看清这份代价换来了什么。</p>
+<p>读完五周之后的下一站：<code>surface.ts</code> 中 surface 折叠的完整实现、<code>ptc.ts</code> 和工具 schema DSL、preset 怎样用 <code>ctx.isolate</code> 给每个 Agent 建立独立的服务领域、浏览器端的 <code>client/web</code> 启动内核和 <code>client/modules</code> 模块系统，以及 Desktop IPC 的消息词汇。当你能用第 2、3 周学到的不变量去预测这些模块的行为，再读代码去验证预测，就说明你已经从读懂 dsh 走到了能按 dsh 的方式思考。</p></div><div class="row-media"></div></div>
+</section>
+  </main>
+  <footer class="foot">来源：本地仓库 deepseek-harness，提交 d743267388（release-0.2.1-alpha.2 合并提交，根 package.json 版本 0.2.1-alpha.2）。标“仓库原文”的代码按行号原样摘录，JSONL 快照每行截断到 200 字符；标“示意（未运行）”的代码是本文写的，没有运行。练习里的命令根据仓库配置推断，没有实际跑过。配套的三篇插件文章基于另一个提交（4b399c3），行号和本文不同。</footer>
+</div>
+<dialog class="panel panel-diagram zoom-dialog" aria-labelledby="zoom-title">
+  <div class="panel-head"><span class="panel-title" id="zoom-title"></span><button type="button" class="panel-btn" data-zoom-close>关闭</button></div>
+  <div class="panel-body"></div>
+</dialog>
+<div class="sr-only" role="status" data-status></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script>
+(function () {
+  var root = document.documentElement;
+  // theme
+  var tg = document.querySelector('[data-theme-toggle]');
+  if (tg) tg.addEventListener('click', function () {
+    var cur = root.getAttribute('data-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    var next = cur === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    try { localStorage.setItem('tech-article-theme', next); } catch (e) {}
+  });
+
+  // heading ids + anchors
+  var used = {};
+  function slug(t) {
+    var s = t.trim().toLowerCase().replace(/[\s　]+/g, '-').replace(/[^\p{L}\p{N}\-_]/gu, '').replace(/-+/g, '-').replace(/^-|-$/g, '') || 'section';
+    var b = s, i = 2; while (used[s]) s = b + '-' + i++; used[s] = 1; return s;
+  }
+  var heads = Array.prototype.slice.call(document.querySelectorAll('.content h2, .content h3'));
+  var labels = heads.map(function (h) { return h.textContent.trim(); });
+  heads.forEach(function (h, i) {
+    h.id = h.id || slug(labels[i]);
+    var a = document.createElement('a'); a.className = 'anchor'; a.href = '#' + h.id; a.textContent = '#'; a.setAttribute('aria-label', '链接到本节');
+    h.appendChild(a);
+  });
+
+  // reading time + section count
+  var content = document.querySelector('.content');
+  var text = content.innerText || '';
+  var cjk = (text.match(/[㐀-鿿]/g) || []).length;
+  var words = (text.replace(/[㐀-鿿]/g, ' ').match(/[A-Za-z0-9_]+/g) || []).length;
+  var rt = document.querySelector('[data-reading-time]');
+  var preset = null;
+  try { preset = JSON.parse(document.getElementById('article-meta').textContent).minutes; } catch (e) {}
+  if (rt) rt.textContent = '约 ' + (preset || Math.max(1, Math.round(cjk / 400 + words / 220))) + ' 分钟';
+  var sc = document.querySelector('[data-sections]');
+  var nsec = document.querySelectorAll('.content .sec > h2').length;
+  if (sc) sc.textContent = nsec + ' 个章节';
+  if (content) content.style.setProperty('--sec-of', '" / ' + (nsec < 10 ? '0' : '') + nsec + '"');
+
+  // tables scroll inside a frame
+  content.querySelectorAll('table').forEach(function (t) {
+    var w = document.createElement('div'); w.className = 'table-wrap';
+    t.parentNode.insertBefore(w, t); w.appendChild(t);
+  });
+
+  // panels: copy, expand, zoom
+  var status = document.querySelector('[data-status]'), dlg = document.querySelector('.zoom-dialog');
+  document.querySelectorAll('.panel').forEach(function (p) {
+    var body = p.querySelector('.panel-body'), more = p.querySelector('[data-expand]');
+    // a code panel that scrolls needs a keyboard stop, or its hidden lines are pointer-only
+    if (p.querySelector('pre') && (body.scrollWidth > body.clientWidth || body.scrollHeight > body.clientHeight)) {
+      body.tabIndex = 0; body.setAttribute('role', 'region');
+      body.setAttribute('aria-label', p.querySelector('.panel-title').textContent);
+    }
+    if (more && body.scrollHeight > body.clientHeight + 8) {
+      p.classList.add('is-collapsible');
+      more.hidden = false;
+      more.addEventListener('click', function () {
+        var on = p.classList.toggle('expanded');
+        more.textContent = on ? '收起' : '展开全部';
+        if (!on) p.scrollIntoView({ block: 'nearest' });
+      });
+    }
+    var copy = p.querySelector('[data-copy]');
+    if (copy) copy.addEventListener('click', function () {
+      var txt = p.querySelector('pre').innerText;
+      var report = function (ok) {
+        var msg = ok ? '已复制' : '复制失败，请手动选中复制';
+        copy.textContent = msg; status.textContent = msg;
+        setTimeout(function () { copy.textContent = '复制'; }, ok ? 1400 : 4000);
+      };
+      var legacy = function () {
+        var ta = document.createElement('textarea'), ok = false;
+        ta.value = txt; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
+        try { ok = document.execCommand('copy'); } catch (e) {}
+        ta.remove(); copy.focus(); return ok;
+      };
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(txt).then(function () { report(true); }, function () { report(legacy()); });
+      else report(legacy());
+    });
+    var zoom = p.querySelector('[data-zoom]');
+    if (zoom) {
+      // cap figures near their drawn size (at least 760px): scaled-up labels outgrow the body text
+      var art = body.querySelector('svg, img');
+      var nat = art && (art.tagName === 'IMG' ? art.naturalWidth || +art.getAttribute('width')
+        : +art.getAttribute('width') || (art.viewBox && art.viewBox.baseVal && art.viewBox.baseVal.width));
+      if (nat > 0) art.style.maxWidth = Math.max(nat, 760) + 'px';
+      var open = function () {
+        dlg.className = 'panel panel-diagram zoom-dialog ' + (p.classList.contains('dark') ? 'dark' : 'light');
+        dlg.querySelector('.panel-title').textContent = p.querySelector('.panel-title').textContent;
+        dlg.querySelector('.panel-body').innerHTML = body.innerHTML;
+        dlg.showModal();
+      };
+      zoom.addEventListener('click', open);
+      body.addEventListener('click', open);
+    }
+  });
+  dlg.querySelector('[data-zoom-close]').addEventListener('click', function () { dlg.close(); });
+  dlg.querySelector('.panel-body').addEventListener('click', function () { dlg.close(); });
+
+  // syntax colours for plain code blocks
+  if (window.hljs) document.querySelectorAll('.panel-code code[class^="language-"]').forEach(function (el) {
+    try { window.hljs.highlightElement(el); } catch (e) {}
+  });
+
+  // sidebar table of contents, collapsible
+  var root = document.documentElement, list = document.querySelector('.toc-list'), tog = document.querySelector('.toc-toggle');
+  var narrow = matchMedia('(max-width: 1100px)');
+  var secNo = 0, subNo = 0, nums = heads.map(function (h) {
+    if (h.tagName === 'H2') { subNo = 0; return ('0' + (++secNo)).slice(-2); }
+    return ('0' + secNo).slice(-2) + '.' + (++subNo);
+  });
+  var tt = document.querySelector('[data-toc-title]'), h1 = document.querySelector('h1');
+  if (tt && h1) tt.textContent = h1.textContent.trim();
+  var secOf = [], lis = [], cur = -1;
+  var links = heads.map(function (h, i) {
+    var li = document.createElement('li'), a = document.createElement('a'), n = document.createElement('span'), t = document.createElement('span');
+    a.href = '#' + h.id; a.className = h.tagName === 'H3' ? 'lv3' : 'lv2';
+    if (h.tagName === 'H2') cur = i; else li.className = 'sub';
+    secOf.push(cur); lis.push(li);
+    n.className = 'num'; n.textContent = nums[i]; t.textContent = labels[i];
+    a.appendChild(n); a.appendChild(t); li.appendChild(a); list.appendChild(li);
+    a.addEventListener('click', function () { if (narrow.matches) setToc(false, false); });
+    return a;
+  });
+  function setToc(open, remember) {
+    root.setAttribute('data-toc', open ? 'open' : 'closed');
+    tog.setAttribute('aria-expanded', open ? 'true' : 'false');
+    tog.textContent = open ? '收起目录' : '☰ 目录';
+    if (remember) try { localStorage.setItem('tech-article-toc', open ? 'open' : 'closed'); } catch (e) {}
+  }
+  setToc(root.getAttribute('data-toc') !== 'closed', false);
+  tog.addEventListener('click', function () { setToc(root.getAttribute('data-toc') === 'closed', !narrow.matches); });
+  addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && narrow.matches && root.getAttribute('data-toc') === 'open') { setToc(false, false); tog.focus(); }
+  });
+  var bar = document.querySelector('.progress');
+  function onScroll() {
+    var y = innerHeight * 0.25, act = 0;
+    heads.forEach(function (h, i) { if (h.getBoundingClientRect().top < y) act = i; });
+    var sec = secOf[act];
+    links.forEach(function (a, i) {
+      var on = i === act;
+      lis[i].classList.toggle('in-sec', secOf[i] === sec && sec >= 0);
+      a.classList.toggle('is-sec', i === sec);
+      if (on && !a.classList.contains('is-active') && root.getAttribute('data-toc') === 'open') {
+        var box = list.parentElement, r = a.getBoundingClientRect(), br = box.getBoundingClientRect();
+        if (r.top < br.top + 48 || r.bottom > br.bottom - 24) box.scrollTop += r.top - br.top - box.clientHeight / 3;
+      }
+      a.classList.toggle('is-active', on);
+      if (on) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current');
+    });
+    var max = document.documentElement.scrollHeight - innerHeight;
+    bar.style.transform = 'scaleX(' + (max > 0 ? scrollY / max : 0) + ')';
+  }
+  addEventListener('scroll', onScroll, { passive: true }); onScroll();
+})();
+</script>
+</body>
+</html>

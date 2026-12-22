@@ -432,7 +432,7 @@ print(resp.model)             # 记录实际模型版本，别名会随代际浮
 | 6 | 稀疏注意力 | NSA、DSA 到 CSA：怎样撑起 1M 上下文 | 对比全注意力和 top-k 稀疏注意力的计算量曲线 | 未写 |
 | 7、8 | V4 / V4.1 技术报告 | V4 与 V4.1：混合注意力、mHC、Engram 和编码器–解码器 | 读完报告后回到 MLA 和稀疏注意力两篇补充对照 | 未写 |
 
-> API 那一行可以先复用根目录已有的两篇：《各家模型的 thinking 模式》讲 DeepSeek 的 thinking 参数和回传规则，《Agent 的前缀缓存怎么测》讲缓存测试方法，DeepSeek 的缓存同样按前缀命中。本文件夹里已有的《九天从 bigram 到 DeepSeek API》和三篇 dsh 文章是另一条线（从零入门和 DeepSeek Harness 插件开发），不在上表里。
+> API 那一行可以先复用根目录已有的两篇：《各家模型的 thinking 模式》讲 DeepSeek 的 thinking 参数和回传规则，《Agent 的前缀缓存怎么测》讲缓存测试方法，DeepSeek 的缓存同样按前缀命中。本文件夹里已有的《九天从 bigram 到 DeepSeek API》和四篇 dsh 文章是另一条线（从零入门、DeepSeek Harness 插件开发和《五周读透 dsh》源码学习计划），不在上表里。
 
 新增文章的 front matter 写 `index: index.html`，涉及模型列表、API 参数、价格的内容写明“截至某日”和官方出处。在仓库根目录生成文章并重建两个目录页：
 
